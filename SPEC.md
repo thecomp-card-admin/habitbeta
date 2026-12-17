@@ -122,6 +122,12 @@ On first launch of 1.2 (or importing an older backup): lists get `days` from the
 - First sign-in on a device, `firstSyncPlan(cloudHasData, hasUserData(device))`: empty account → **upload** this device; empty device (starter data only) → **download** the account; both → **choose**: use the account's data (replace this device), **merge** (`mergePlan`: the account wins records both have, except a review edited more recently here; this device's other records are added; its starter achievements and their later tiers are dropped when the account has them; core values from both via `mergeCoreValues`), or cancel. Signing in as a **different account** than the device last synced asks before replacing this device's data with that account's; nothing is copied across accounts.
 - Achievement tiers created by `checkAchievements` get ids from their series (`<seriesId>-t<tier>`) and are created once per series and tier, so two devices that reach a tier before syncing make the same record.
 
+### 4.11 Desk hub link (1.4)
+- Off until Settings → Linked apps has a Hub URL (https; holds a secret path) and the Habits app key. Both live only in the device's `secrets` store (`deskHub`; bookkeeping in `deskState`): never synced, exported, logged, shown or put in a toast. Blank = no requests at all.
+- Publish: `POST <hub>api/in/habits`, headers `Content-Type: application/json` + `X-Desk-Key`. Payload = `Game.deskSummary` (v1 fields + `h[].i`, `gym`, `acks`), read from items, completions and totals only (never settings, secrets, sync session, config or task text). Habits scheduled today, app order, max 30, names capped at 60 characters; the body stays under 3,000 bytes by dropping habits from the end (`Game.deskBody`). Debounced 1.5 s after any write to items or completions (local taps, sync, deletes), sent after the write commits; skipped when nothing the desk shows changed and no acks wait.
+- Foreground pass (launch and every return to the app): sync first, then `GET api/app/cmds` (today's commands not yet applied; check = one check-in, uncheck = remove the latest; the command id is the completion id, so devices dedupe through sync), then `GET api/app/events?since=<rx>` (CBE sessions on today or earlier this week credit the "Lift" habit as `cbe-<sessionId>`), then publish with `acks`. Applied ids kept 48 h.
+- Every hub call is wrapped: a missing, slow (15 s timeout) or failing hub never blocks a check-off; Settings shows the last status.
+
 ## 5. Screens
 
 1. **Install gate** — as before; names "Habits β" in the beta.

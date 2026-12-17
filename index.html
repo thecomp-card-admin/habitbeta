@@ -2,12 +2,12 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
-<title>Habits β</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Reps β</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="apple-mobile-web-app-title" content="Habits β">
+<meta name="apple-mobile-web-app-title" content="Reps β">
 <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f2f2f7">
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#000000">
 <link rel="manifest" href="manifest.webmanifest">
@@ -16,9 +16,9 @@
 <style>
 :root {
   color-scheme: light dark;
-  --bg: #f2f2f7; --card: #ffffff; --text: #000000; --text2: #8e8e93; --text3: #c7c7cc;
+  --bg: #f2f2f7; --card: #ffffff; --text: #000000; --text2: #6e6e73; --text3: #c7c7cc;
   --sep: rgba(60,60,67,0.29); --fill: rgba(120,120,128,0.12); --fill2: rgba(120,120,128,0.2);
-  --tint: #007aff; --danger: #ff3b30; --shadow: 0 10px 40px rgba(0,0,0,0.18);
+  --tint: #0066cc; --danger: #ff3b30; --shadow: 0 10px 40px rgba(0,0,0,0.18);
   --sheet-bg: #f2f2f7; --card-elev: #ffffff; --bar: rgba(249,249,249,0.94);
   --c-red:#ff3b30; --c-orange:#ff9500; --c-yellow:#ffcc00; --c-green:#34c759; --c-mint:#00c7be; --c-teal:#30b0c7;
   --c-cyan:#32ade6; --c-blue:#007aff; --c-indigo:#5856d6; --c-purple:#af52de; --c-pink:#ff2d55; --c-brown:#a2845e;
@@ -46,6 +46,8 @@ body {
   overscroll-behavior: none; touch-action: manipulation;
 }
 button, input, select, textarea { font: inherit; color: inherit; }
+/* Pinch zoom is on (1.3.7): iOS zooms into any field under 16px when it gets focus, so the small Review controls get 16px there. */
+@supports (-webkit-touch-callout: none) { .rv-ctl select, .rv-ctl input { font-size: 16px; } }
 button { background: none; border: 0; padding: 0; margin: 0; cursor: pointer; touch-action: manipulation; }
 a { color: var(--tint); text-decoration: none; }
 #app { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: flex; flex-direction: column; }
@@ -271,6 +273,8 @@ a { color: var(--tint); text-decoration: none; }
 .ovr-top { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
 .ovr-k { color: var(--text2); font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .4px; }
 .ovr-lv { font-size: 30px; font-weight: 800; letter-spacing: -.3px; line-height: 1.15; }
+.ovr-next { color: var(--text2); font-size: 13px; margin-top: 2px; }
+.banner.rankup .ic { background: linear-gradient(135deg, #bf5af2, #ff9f0a); }
 .ovr-xp { text-align: right; color: var(--text2); font-size: 14px; font-variant-numeric: tabular-nums; line-height: 1.35; }
 .ovr .bar { height: 10px; border-radius: 5px; margin-top: 10px; }
 .achrow { display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 16px; min-height: 52px; color: inherit; margin-bottom: 18px; }
@@ -363,6 +367,7 @@ a { color: var(--tint); text-decoration: none; }
 .newrem .plus svg { width: 16px; height: 16px; stroke-width: 2.6; }
 /* planner tiles (Reminders widgets) */
 .wkline { color: var(--text2); font-size: 15px; margin: -6px 0 14px; }
+.seg.hsort { margin: -4px 0 14px; }
 .ptiles { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .ptile { background: var(--card); border-radius: 20px; padding: 12px 12px 10px 14px; min-height: 158px; display: flex; flex-direction: column; position: relative; min-width: 0; --lc: var(--tint); }
 .ptile.today { box-shadow: inset 0 0 0 2px var(--lc); }
@@ -388,6 +393,13 @@ a { color: var(--tint); text-decoration: none; }
 .infocard { background: var(--card); border-radius: var(--radius); padding: 14px 16px; margin-bottom: 14px; }
 .infocard .h { font-weight: 700; margin-bottom: 4px; }
 .infocard p { margin: 0 0 10px; color: var(--text2); font-size: 15px; line-height: 1.35; }
+.recap-top { display: flex; align-items: center; } .recap-top .h { flex: 1; }
+.recap-x { width: 32px; height: 32px; color: var(--text2); margin: -6px -8px 0 0; }
+.recap-stats { display: flex; gap: 8px; margin: 8px 0 10px; }
+.recap-stats > div { flex: 1; background: var(--fill); border-radius: 10px; padding: 8px 10px; }
+.recap-stats b { display: block; font-size: 20px; font-weight: 800; }
+.recap-stats span { color: var(--text2); font-size: 12px; }
+.recap p { margin: 0; } .recap p b { color: var(--text); }
 .infocard .acts { display: flex; flex-wrap: wrap; gap: 8px; }
 .infocard .acts button { background: var(--fill); color: var(--tint); font-weight: 600; font-size: 15px; border-radius: 10px; padding: 9px 12px; min-height: 40px; }
 .infocard .acts button.primary { background: var(--tint); color: #fff; }
@@ -508,11 +520,11 @@ body.has-newrem .toast, body.has-newrem .boost { bottom: calc(var(--sab) + 136px
 <script src="game.js"></script>
 <script>
 'use strict';
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.4.0';
 // 'stable' for the live app; 'beta' for the side-by-side test copy (own database, name, icon and cache).
 const CHANNEL = 'beta';
 const IS_BETA = CHANNEL === 'beta';
-const APP_NAME = IS_BETA ? 'Habits β' : 'Habits';
+const APP_NAME = IS_BETA ? 'Reps β' : 'Reps';
 
 // ---------- utilities ----------
 const $ = sel => document.querySelector(sel);
@@ -594,6 +606,7 @@ let writeQueue = Promise.resolve();
 function persist(ops, opts) {
   if (!(opts && opts.silent) && typeof Sync !== 'undefined') ops = ops.concat(Sync.track(ops));
   writeQueue = writeQueue.then(() => DB.write(ops)).catch(err => { console.error('persist failed', err); toast('Save failed: ' + (err && err.message || err)); });
+  if (typeof Desk !== 'undefined' && Desk && Desk.watches(ops)) Desk.queue(); // desk summary (debounced, sent after this write)
   return writeQueue;
 }
 
@@ -719,10 +732,18 @@ function toggleItem(id, anchor, date) {
     render();
     return;
   }
+  const n = completeItem(id, day, { anchor });
+  if (n === -1) lockedToast(day, tk);
+}
+// One check-off: plan, save, XP and achievements. opts.anchor: where the +XP floats from. opts.quiet: no animation
+// (desk commands, CBE credits). opts.idGen: deterministic completion ids. → completions added, or -1 when the day is locked.
+function completeItem(id, day, opts) {
+  opts = opts || {};
+  const anchor = opts.anchor;
   const before = TOTALS;
-  const plan = Game.planComplete(gameState(), id, new Date(), { date: day });
-  if (plan.blocked) { lockedToast(day, tk); return; }
-  if (!plan.completions.length) return;
+  const plan = Game.planComplete(gameState(), id, new Date(), Object.assign({ date: day }, opts.idGen ? { idGen: opts.idGen } : {}));
+  if (plan.blocked) return -1;
+  if (!plan.completions.length) return 0;
   const ops = [];
   for (const inf of plan.inferred) { // skill decided at check-off for items that had none
     const x = itemById(inf.itemId);
@@ -732,14 +753,22 @@ function toggleItem(id, anchor, date) {
   for (const c of plan.completions) ops.push({ store: 'completions', put: c });
   persist(ops);
   recompute();
+  if (!opts.quiet) {
+    for (const c of plan.completions) { sticky.add(c.itemId); justDone.add(c.itemId + '|' + c.dayKey); }
+    const rect = anchor && anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : null;
+    floatXp(rect, plan.completions.reduce((s, c) => s + c.xp, 0));
+    Boost.show(gainsBySkill(plan.completions), before, TOTALS, plan.late ? `Logged for ${Game.dayName(Game.weekdayOf(plan.dayKey))}` : null);
+  }
+  for (const ev of Game.diffLevels(before, TOTALS)) if (ev.scope === 'overall') FB.push(ev);
   for (const c of plan.completions) { sticky.add(c.itemId); justDone.add(c.itemId + '|' + c.dayKey); }
   const rect = anchor && anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : null;
   floatXp(rect, plan.completions.reduce((s, c) => s + c.xp, 0));
   Boost.show(gainsBySkill(plan.completions), before, TOTALS, plan.late ? `Logged for ${Game.dayName(Game.weekdayOf(plan.dayKey))}` : null);
-  for (const ev of Game.diffLevels(before, TOTALS)) if (ev.scope === 'overall') FB.push(ev);
+  for (const ev of Game.diffLevels(before, TOTALS)) if (ev.scope === 'overall') FB.push(Object.assign(ev, { from: Game.levelFromXp(before.overall).level }));
   runAchievementChecks();
   render();
   if (plan.inferred.length || plan.completions.some(c => !c.skillId)) SkillAI.schedule(800);
+  return plan.completions.length;
 }
 function lockedToast(day, tk) {
   if (day > tk) toast(`Opens ${Game.dayName(Game.weekdayOf(day))} — check it off then`);
@@ -1008,13 +1037,16 @@ function showBanner(ev) {
     const el = document.createElement('div');
     el.className = 'banner';
     let icon, k, v;
-    if (ev.type === 'levelup') { icon = '⬆️'; k = ev.scope === 'overall' ? 'Overall level up' : `${(skillById(ev.id) || {}).name || 'Skill'} level up`; v = `Level ${ev.level}`; }
+    const rank = ev.type === 'levelup' && ev.scope === 'overall' ? Game.rankUp(ev.from || ev.level - 1, ev.level) : null;
+    if (rank) { icon = rank.icon; k = 'New rank'; v = `${rank.title} · Level ${ev.level}`; el.classList.add('rankup'); }
+    else if (ev.type === 'levelup') { icon = '⬆️'; k = ev.scope === 'overall' ? `Level up · ${Game.rankFor(ev.level).title}` : `${(skillById(ev.id) || {}).name || 'Skill'} level up`; v = `Level ${ev.level}`; }
     else { icon = ev.ach.icon || '🏆'; k = 'Achievement unlocked'; v = Game.achievementName(ev.ach); }
     el.innerHTML = `<div class="ic">${esc(icon)}</div><div><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div></div>`;
     document.body.appendChild(el);
     const done = () => { el.classList.add('out'); setTimeout(() => { el.remove(); res(); }, 250); };
     el.addEventListener('click', done, { once: true });
-    setTimeout(done, ev.type === 'levelup' ? 2200 : 2600);
+    if (ev.type === 'levelup' && !reduceMotion()) { try { if (navigator.vibrate) navigator.vibrate(rank ? [18, 60, 18] : 12); } catch (e) { /* no haptics here */ } }
+    setTimeout(done, rank ? 3200 : ev.type === 'levelup' ? 2200 : 2600);
   });
 }
 
@@ -1081,7 +1113,7 @@ function renderGate() {
       <li>Choose <b>Add to Home Screen</b>.</li>
       <li>Tap <b>Add</b>, then open <b>${esc(APP_NAME)}</b> from your Home Screen.</li>
     </ol>
-    ${IS_BETA ? '<p>This is the <b>beta</b>: it keeps its own data, separate from your main Habits app.</p>' : ''}
+    ${IS_BETA ? '<p>This is the <b>beta</b>: it keeps its own data, separate from your main Reps app.</p>' : ''}
     <button class="link" data-act="skip-gate">Continue in Safari anyway</button>
   </div></div>`;
 }
@@ -1171,7 +1203,7 @@ function homeCounts() {
 }
 function tabBarHTML(active) {
   const icon = { planner: ICONS.planner, lists: ICONS.lists, habits: ICONS.habits, skills: ICONS.bolt, review: ICONS.review };
-  return `<nav class="tabbar">${Game.enabledPages(S.settings).map(p => `<a class="tab ${active === p ? 'on' : ''}" href="${rootHref(p)}" aria-label="${TAB_LABEL[p]}" data-tab="${p}">${icon[p]}<span>${TAB_LABEL[p]}</span></a>`).join('')}</nav>`;
+  return `<nav class="tabbar">${Game.enabledPages(S.settings).map(p => `<a class="tab ${active === p ? 'on' : ''}" href="${rootHref(p)}" aria-label="${TAB_LABEL[p]}" data-tab="${p}"${active === p ? ' aria-current="page"' : ''}>${icon[p]}<span>${TAB_LABEL[p]}</span></a>`).join('')}</nav>`;
 }
 // What a list shows: for day lists, this week's appearance of every habit scheduled on its days (Sat + Sun shows
 // each twice), then the list's own tasks. Habits whose home is a day list appear only through their schedule.
@@ -1243,8 +1275,8 @@ function renderLists() {
   }).join('');
   const start = Game.startPage(S.settings) === 'lists';
   app.innerHTML = `<div class="screen">
-    <div class="nav"><div class="spacer"></div><button class="navbtn" data-act="capture" aria-label="Capture from photo">${ICONS.camera}</button><a class="navbtn" href="#/settings" aria-label="Settings">${ICONS.settings}</a></div>
-    <div class="content tabbed">
+    <div class="nav" role="navigation" aria-label="Page"><div class="spacer"></div><button class="navbtn" data-act="capture" aria-label="Capture from photo">${ICONS.camera}</button><a class="navbtn" href="#/settings" aria-label="Settings">${ICONS.settings}</a></div>
+    <div role="main" class="content tabbed">
       ${syncBannerHTML()}
       ${backupNudgeHTML()}
       ${start ? startCardsHTML() : ''}
@@ -1286,8 +1318,8 @@ function renderPlanner() {
   }).join('');
   const setup = !hasDayLists && !S.settings.plannerSetupDismissed ? `<div class="infocard"><div class="h">Plan your week with day lists</div><p>One list per day, like Reminders widgets. Your habits fill them automatically: a daily habit shows up in every day.</p><div class="acts"><button class="primary" data-act="day-lists" data-kind="week6">Mon–Fri + Sat & Sun</button><button data-act="day-lists" data-kind="week7">Mon–Sun</button><button class="plain" data-act="planner-setup-dismiss">Not now</button></div></div>` : '';
   app.innerHTML = `<div class="screen">
-    <div class="nav"><button class="navbtn" data-act="planner-edit">Edit</button><div class="spacer"></div><button class="navbtn" data-act="capture" aria-label="Capture from photo">${ICONS.camera}</button><a class="navbtn" href="#/settings" aria-label="Settings">${ICONS.settings}</a></div>
-    <div class="content tabbed">
+    <div class="nav" role="navigation" aria-label="Page"><button class="navbtn" data-act="planner-edit">Edit</button><div class="spacer"></div><button class="navbtn" data-act="capture" aria-label="Capture from photo">${ICONS.camera}</button><a class="navbtn" href="#/settings" aria-label="Settings">${ICONS.settings}</a></div>
+    <div role="main" class="content tabbed">
       <div class="title-lg"><span>Planner</span></div>
       <div class="wkline">This week · ${esc(weekRangeLabel(tk))}</div>
       ${syncBannerHTML()}
@@ -1312,6 +1344,22 @@ function plannerEditSheet() {
   };
 }
 // ---------- habits tab ----------
+// Last week's recap, shown Monday to Wednesday until dismissed (dismissal is kept on this device only).
+function weekRecapHTML(tk) {
+  const pos = (Game.weekdayOf(tk) - Game.WEEK_START + 7) % 7;
+  if (pos > 2) return '';
+  const lastStart = Game.addDays(Game.weekStartKey(tk), -7);
+  if (S.settings.recapDismissed === lastStart) return '';
+  const r = Game.weekRecap(gameState(), lastStart, S.settings.dayStartHour);
+  if (!r.slots) return '';
+  const f = k => Game.parseDay(k).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const line = r.pct >= 90 ? 'Huge week.' : r.pct >= 70 ? 'Solid week.' : r.pct >= 40 ? 'Some reps in. Build on it.' : 'New week, clean slate.';
+  return `<div class="infocard recap" role="region" aria-label="Last week recap">
+    <div class="recap-top"><div class="h">Last week · ${esc(f(r.weekStart))} – ${esc(f(r.weekEnd))}</div><button class="recap-x" data-act="recap-dismiss" data-v="${lastStart}" aria-label="Hide last week's recap">${ICONS.close}</button></div>
+    <div class="recap-stats"><div><b>${r.pct}%</b><span>${fmtNum(r.hits)}/${fmtNum(r.slots)} done</span></div><div><b>+${fmtNum(r.xp)}</b><span>XP</span></div><div><b>${r.perfectDays}</b><span>perfect day${r.perfectDays === 1 ? '' : 's'}</span></div></div>
+    <p>${esc(line)}${r.best ? ` Best: <b>${esc(r.best.text)}</b> ${r.best.hits}/${r.best.slots}.` : ''}</p>
+  </div>`;
+}
 function weekStripHTML(it, tk, ib) {
   const sk = skillById(it.skillId);
   const color = sk ? skColor(sk) : 'var(--tint)';
@@ -1342,13 +1390,18 @@ function habitCardHTML(it, tk, ib) {
 }
 function renderHabits() {
   const tk = todayKey(), ib = Game.byId(S.items);
-  const habits = S.items.filter(i => i.type === 'habit' && !i.parentId).sort((a, b) => a.sortOrder - b.sortOrder);
+  const sortMode = Game.HABIT_SORTS.includes(S.settings.habitSort) ? S.settings.habitSort : 'custom';
+  const habits = Game.sortHabits(S.items.filter(i => i.type === 'habit' && !i.parentId), sortMode, { index: IDX, todayKey: tk, itemsById: ib });
   const dueToday = habits.filter(h => Game.isScheduledOn(h, tk) && !Game.isDone(h, ib, IDX, tk)).length;
+  const SORT_LABEL = { custom: 'My order', due: 'To do', az: 'A–Z', streak: 'Streak' };
+  const sortBar = habits.length > 1 ? `<div class="seg hsort" role="group" aria-label="Sort habits">${Game.HABIT_SORTS.map(m => `<button class="${m === sortMode ? 'on' : ''}" data-act="habit-sort" data-v="${m}" aria-pressed="${m === sortMode}">${SORT_LABEL[m]}</button>`).join('')}</div>` : '';
   app.innerHTML = `<div class="screen">
-    <div class="nav"><button class="navbtn" data-act="habit-suggest" aria-label="Suggested habits">${ICONS.sparkle}</button><div class="spacer"></div><button class="navbtn" data-act="habit-new" aria-label="New habit">${ICONS.plus}</button></div>
-    <div class="content tabbed">
+    <div class="nav" role="navigation" aria-label="Page"><button class="navbtn" data-act="habit-suggest" aria-label="Suggested habits">${ICONS.sparkle}</button><div class="spacer"></div><button class="navbtn" data-act="habit-new" aria-label="New habit">${ICONS.plus}</button></div>
+    <div role="main" class="content tabbed">
       <div class="title-lg"><span>Habits</span><span class="count">${dueToday}</span></div>
       <div class="wkline">${habits.length ? `${dueToday ? `${dueToday} left today` : 'All done for today'} · this week ${esc(weekRangeLabel(tk))}` : 'Habits repeat on the days you choose and fill your day lists.'}</div>
+      ${sortBar}
+      ${habits.length ? weekRecapHTML(tk) : ''}
       ${duplicateCardsHTML()}
       ${habits.map(h => habitCardHTML(h, tk, ib)).join('')}
       ${habits.length ? `<div class="note" style="margin:6px 0 0;padding:0 4px">Tap an earlier day this week to log it late. It counts for that day’s streak.</div>` : `<div class="infocard"><div class="h">What daily habits make you better?</div><p>Pick a few suggestions or make your own. Daily habits show up in every day list on the Planner.</p><div class="acts"><button class="primary" data-act="habit-suggest">Pick habits</button><button data-act="habit-new">New Habit</button></div></div>`}
@@ -1433,6 +1486,7 @@ function suggestSheet() {
 // ---------- skills tab ----------
 function renderSkills() {
   const lv = Game.levelFromXp(TOTALS.overall);
+  const rk = Game.rankFor(lv.level);
   const unlocked = S.achievements.filter(a => a.unlockedAt).length;
   const tiles = sortedSkills().map(sk => {
     const l = Game.levelFromXp(TOTALS.bySkill[sk.id] || 0);
@@ -1444,10 +1498,10 @@ function renderSkills() {
   if (unsorted) note = `${unsorted} item${unsorted === 1 ? ' isn’t' : 's aren’t'} linked to a skill yet. ${SkillAI.enabled() ? 'Claude will sort ' + (unsorted === 1 ? 'it' : 'them') + ' when you’re online.' : 'Add your API key in Settings to let Claude sort them, or pick one in the item’s details.'}`;
   else if (pending && SkillAI.enabled()) note = `Claude is double-checking ${pending} item${pending === 1 ? '' : 's'}.`;
   app.innerHTML = `<div class="screen">
-    <div class="nav"><div class="spacer"></div><button class="navbtn" data-act="skill-new" aria-label="Add skill">${ICONS.plus}</button></div>
-    <div class="content tabbed">
+    <div class="nav" role="navigation" aria-label="Page"><div class="spacer"></div><button class="navbtn" data-act="skill-new" aria-label="Add skill">${ICONS.plus}</button></div>
+    <div role="main" class="content tabbed">
       <div class="title-lg"><span>Skills</span></div>
-      <div class="card ovr"><div class="ovr-top"><div><div class="ovr-k">Overall</div><div class="ovr-lv">Level ${lv.level}</div></div><div class="ovr-xp">${fmtNum(lv.into)} / ${fmtNum(lv.needed)} XP<br>${fmtNum(TOTALS.overall)} XP total</div></div><div class="bar"><i style="width:${pct(lv.fraction)}"></i></div></div>
+      <div class="card ovr"><div class="ovr-top"><div><div class="ovr-k">Overall · ${esc(rk.icon)} ${esc(rk.title)}</div><div class="ovr-lv">Level ${lv.level}</div>${rk.next ? `<div class="ovr-next">${esc(rk.next.title)} at level ${rk.next.level}</div>` : ''}</div><div class="ovr-xp">${fmtNum(lv.into)} / ${fmtNum(lv.needed)} XP<br>${fmtNum(TOTALS.overall)} XP total</div></div><div class="bar"><i style="width:${pct(lv.fraction)}"></i></div></div>
       <a class="card achrow" href="#/achievements"><span class="catic trophy-ic">🏆</span><span class="name">Achievements</span><span class="right">${unlocked} unlocked${ICONS.chevR}</span></a>
       <div class="skgrid">${tiles || '<div class="empty" style="grid-column:1/-1">No skills. Add one with +.</div>'}</div>
       ${note ? `<div class="sknote">${esc(note)}</div>` : ''}
@@ -1462,15 +1516,15 @@ function skillItems(id) {
 }
 function renderSkill(id) {
   const sk = skillById(id);
-  if (!sk) { app.innerHTML = `<div class="screen"><div class="nav"><a class="navbtn" href="#/skills">${ICONS.chevL}Skills</a></div><div class="content"><div class="empty">This skill no longer exists.</div></div></div>`; return; }
+  if (!sk) { app.innerHTML = `<div class="screen"><div class="nav" role="navigation" aria-label="Page"><a class="navbtn" href="#/skills">${ICONS.chevL}Skills</a></div><div role="main" class="content"><div class="empty">This skill no longer exists.</div></div></div>`; return; }
   const xp = TOTALS.bySkill[sk.id] || 0;
   const l = Game.levelFromXp(xp);
   const tk = todayKey(), ib = Game.byId(S.items);
   const items = skillItems(sk.id);
   const ctx = { tk, ib, showCategory: true, flat: true, hideSkill: true };
   app.innerHTML = `<div class="screen">
-    <div class="nav"><a class="navbtn" href="#/skills" aria-label="Back">${ICONS.chevL}Skills</a><div class="spacer"></div><button class="navbtn" data-act="skill-edit" data-id="${sk.id}" aria-label="Edit skill">${ICONS.more}</button></div>
-    <div class="content">
+    <div class="nav" role="navigation" aria-label="Page"><a class="navbtn" href="#/skills" aria-label="Back">${ICONS.chevL}Skills</a><div class="spacer"></div><button class="navbtn" data-act="skill-edit" data-id="${sk.id}" aria-label="Edit skill">${ICONS.more}</button></div>
+    <div role="main" class="content">
       <div class="skhead"><span class="big" style="background:${skColor(sk)}">${esc(sk.icon)}</span><div><div class="title-lg" style="color:${skColor(sk)}">${esc(sk.name)}</div><div class="sub">Level ${l.level} · ${fmtNum(xp)} XP total</div></div></div>
       <div class="skprog"><div class="bar"><i style="width:${pct(l.fraction)};background:${skColor(sk)}"></i></div><div class="row1"><span>${fmtNum(l.into)} / ${fmtNum(l.needed)} XP</span><span>Level ${l.level + 1} next</span></div>${sk.hint ? `<div class="skhint">Counts: ${esc(sk.hint)}</div>` : ''}</div>
       <div class="group-h">Boosted by</div>
@@ -1638,8 +1692,8 @@ function renderList(id) {
   const menu = spec.cat ? `<button class="navbtn" data-act="list-menu" data-id="${spec.cat.id}" aria-label="List options">${ICONS.more}</button>` : '';
   const back = backRoot();
   app.innerHTML = `<div class="screen">
-    <div class="nav"><a class="navbtn" href="${back.href}" aria-label="Back">${ICONS.chevL}${esc(back.label)}</a><div class="spacer"></div>${menu}</div>
-    <div class="content">
+    <div class="nav" role="navigation" aria-label="Page"><a class="navbtn" href="${back.href}" aria-label="Back">${ICONS.chevL}${esc(back.label)}</a><div class="spacer"></div>${menu}</div>
+    <div role="main" class="content">
       <div class="title-lg" style="color:${spec.color}">${spec.icon ? `<span>${esc(spec.icon)}</span>` : ''}<span>${esc(spec.title)}</span><span class="count" id="listcount">${fmtNum(spec.count)}</span></div>
       ${spec.cat ? dayListNote(spec.cat, spec.ctx.tk) : ''}
       <div id="listbody">${listBodyHTML(spec)}</div>
@@ -1808,8 +1862,8 @@ function renderReview() {
   const review = getReview(kind, RV.year);
   const name = kind === 'annual' ? 'Annual Review' : 'Integrity Report';
   app.innerHTML = `<div class="screen">
-    <div class="nav"><div class="yearbar"><button class="navbtn" data-act="review-year" data-v="1" ${yi >= years.length - 1 ? 'disabled' : ''} aria-label="Previous year">${ICONS.chevL}</button><span class="y">${RV.year}</span><button class="navbtn" data-act="review-year" data-v="-1" ${yi <= 0 ? 'disabled' : ''} aria-label="Next year">${ICONS.chevR}</button></div><div class="spacer"></div><button class="navbtn" data-act="review-share" aria-label="Share ${name}">${ICONS.share}</button></div>
-    <div class="content tabbed" id="reviewpage">
+    <div class="nav" role="navigation" aria-label="Page"><div class="yearbar"><button class="navbtn" data-act="review-year" data-v="1" ${yi >= years.length - 1 ? 'disabled' : ''} aria-label="Previous year">${ICONS.chevL}</button><span class="y">${RV.year}</span><button class="navbtn" data-act="review-year" data-v="-1" ${yi <= 0 ? 'disabled' : ''} aria-label="Next year">${ICONS.chevR}</button></div><div class="spacer"></div><button class="navbtn" data-act="review-share" aria-label="Share ${name}">${ICONS.share}</button></div>
+    <div role="main" class="content tabbed" id="reviewpage">
       <div class="title-lg"><span>Review</span></div>
       <div class="seg" style="margin:0 0 6px"><button class="${kind === 'annual' ? 'on' : ''}" data-act="review-tab" data-v="annual">Annual Review</button><button class="${kind === 'integrity' ? 'on' : ''}" data-act="review-tab" data-v="integrity">Integrity Report</button></div>
       <div class="note" style="margin:0 0 12px;padding:0 4px">${kind === 'annual' ? 'A year-end look back: what went well, what didn’t, and what you’re working toward.' : 'A mid-year check: are you living by your core values?'} Saved on this device${Sync.active() ? ', synced to your account' : ''} and in backups.</div>
@@ -2002,8 +2056,8 @@ function renderAchievements() {
   const locked = S.achievements.filter(a => !a.unlockedAt).map(a => ({ a, p: Game.achievementProgress(a, ctx) })).sort((x, y) => y.p.fraction - x.p.fraction);
   const row = (a, p) => `<button class="ach ${a.unlockedAt ? 'on' : ''}" data-act="ach-open" data-id="${a.id}"><span class="ic">${esc(a.icon || '🏆')}</span><div class="body"><div class="nm">${esc(Game.achievementName(a))}</div>${a.unlockedAt ? `<div class="sub">Unlocked ${esc(new Date(a.unlockedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }))}</div>` : `<div class="sub">${a.kind === 'manual' ? 'Tap to mark done' : `${fmtNum(p.value)} / ${fmtNum(p.threshold)}`}</div>${a.kind === 'manual' ? '' : `<div class="bar thin"><i style="width:${(p.fraction * 100).toFixed(1)}%;background:var(--c-orange)"></i></div>`}`}</div>${ICONS.chevR.replace('class="icon"', 'class="icon chev" style="width:18px;height:18px"')}</button>`;
   app.innerHTML = `<div class="screen">
-    <div class="nav"><a class="navbtn" href="#/skills" aria-label="Back">${ICONS.chevL}Skills</a><div class="spacer"></div><button class="navbtn" data-act="ach-new" aria-label="New achievement">${ICONS.plus}</button></div>
-    <div class="content">
+    <div class="nav" role="navigation" aria-label="Page"><a class="navbtn" href="#/skills" aria-label="Back">${ICONS.chevL}Skills</a><div class="spacer"></div><button class="navbtn" data-act="ach-new" aria-label="New achievement">${ICONS.plus}</button></div>
+    <div role="main" class="content">
       <div class="title-lg" style="color:var(--c-orange)"><span>Achievements</span><span class="count">${unlocked.length}</span></div>
       ${unlocked.length ? `<div class="group-h first">Unlocked</div><div class="card">${unlocked.map(a => row(a)).join('')}</div>` : ''}
       <div class="group-h ${unlocked.length ? '' : 'first'}">In progress</div>
@@ -2018,14 +2072,14 @@ async function renderSettings() {
   const models = Game.MODEL_PRESETS.map(m => `<option value="${m}" ${m === S.settings.model ? 'selected' : ''}>${m}</option>`).join('') + `<option value="__custom" ${Game.MODEL_PRESETS.includes(S.settings.model) ? '' : 'selected'}>Custom…</option>`;
   const back = backRoot();
   app.innerHTML = `<div class="screen">
-    <div class="nav"><a class="navbtn" href="${back.href}" aria-label="Back">${ICONS.chevL}${esc(back.label)}</a><div class="spacer"></div></div>
-    <div class="content">
+    <div class="nav" role="navigation" aria-label="Page"><a class="navbtn" href="${back.href}" aria-label="Back">${ICONS.chevL}${esc(back.label)}</a><div class="spacer"></div></div>
+    <div role="main" class="content">
       <div class="title-lg"><span>Settings</span></div>
       ${syncSettingsHTML().replace('class="group-h"', 'class="group-h first"')}
       <div class="group-h">General</div>
       <div class="grp">
-        <div class="fld"><span class="l">Day starts at</span><select data-set="dayStartHour">${hours}</select></div>
-        <div class="fld"><span class="l">Default list</span><select data-set="defaultCategoryId">${cats}</select></div>
+        <div class="fld"><span class="l">Day starts at</span><select data-set="dayStartHour" aria-label="Day starts at">${hours}</select></div>
+        <div class="fld"><span class="l">Default list</span><select data-set="defaultCategoryId" aria-label="Default list">${cats}</select></div>
       </div>
       <div class="note">Habits and Today roll over at this hour, so a 1 AM check-in still counts for the day before. Weeks run Monday to Sunday: earlier days this week can still be checked off.</div>
       <div class="group-h">Pages</div>
@@ -2035,6 +2089,7 @@ async function renderSettings() {
         <div class="fld"><span class="l">Skills</span><span class="v">Always on</span></div>
       </div>
       <div class="note">Turning a page off only hides it. Your day lists, habits and reviews stay.</div>
+      ${deskSettingsHTML()}
       <div class="group-h">Backup</div>
       <div class="grp">
         <button class="fld tap" data-act="export" style="width:100%;text-align:left"><span class="l action">Export backup…</span><span class="v">${S.settings.lastBackupAt ? esc(relDate(S.settings.lastBackupAt)) : 'never'}</span></button>
@@ -2045,7 +2100,7 @@ async function renderSettings() {
       <div class="grp">
         <div class="fld"><span class="l">API key</span><input type="password" id="apikey" placeholder="${S.apiKey ? '••••••••' + esc(S.apiKey.slice(-4)) : 'sk-ant-…'}" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="action" data-act="key-save" style="padding:0 4px">Save</button></div>
         ${S.apiKey ? `<button class="fld tap" data-act="key-clear" style="width:100%;text-align:left"><span class="l danger">Clear key</span></button>` : ''}
-        <div class="fld"><span class="l">Model</span><select data-set="modelPreset">${models}</select></div>
+        <div class="fld"><span class="l">Model</span><select data-set="modelPreset" aria-label="Model">${models}</select></div>
         ${Game.MODEL_PRESETS.includes(S.settings.model) ? '' : `<div class="fld"><span class="l">Model ID</span><input type="text" id="modelcustom" value="${esc(S.settings.model)}" autocapitalize="off" autocomplete="off" spellcheck="false" style="text-align:right"></div>`}
         <div class="fld"><span class="l">Claude checks skills<small class="srcnote">Double-checks the skill picked for new items</small></span><input type="checkbox" class="switch" data-set="aiSkillCheck" ${S.settings.aiSkillCheck !== false ? 'checked' : ''} aria-label="Claude checks skills"></div>
         <button class="fld tap" data-act="recheck-skills" style="width:100%;text-align:left"><span class="l action">Re-check all items</span><span class="v" id="skillstatus">${esc(skillStatusText())}</span></button>
@@ -2869,6 +2924,7 @@ const Sync = {
   },
   afterRemote(touched) {
     recompute();
+    if (touched && [...touched].some(k => k.startsWith('completions:') || k.startsWith('items:'))) Desk.queue(); // synced check-offs reach the desk too
     if (!booted || !S.settings.onboarded) return;
     const top = Sheet.top();
     if (!top) { softRender(); return; }
@@ -3058,6 +3114,204 @@ const Sync = {
     setInterval(() => { if (booted && document.visibilityState === 'visible') this.run(); }, 60000);
   }
 };
+
+// ---------- desk hub link (app 1.4) ----------
+// Sends a small summary of today's habits to the desk hub (Echo Show dashboard), applies check-offs tapped on the
+// desk, and credits "Lift" for CBE lift sessions. Off until a Hub URL and app key are saved in Settings → Linked apps.
+// The URL holds a secret path and the key is a credential: both live only in this device's secrets store. They are never
+// synced, exported, logged or shown (not even in toasts). Every hub call is try/catch: a missing hub never breaks a
+// check-off. Payload: Game.deskSummary (items, completions and totals only). `var` so persist() can test for it early.
+var Desk = {
+  cfg: null,  // { id:'deskHub', url, key }
+  st: null,   // { id:'deskState', rx, applied: { cmdId: ms }, acks: [cmdId], sig, okAt, err }
+  t: 0, busy: false, again: false, passing: false,
+  DEBOUNCE_MS: 1500, TIMEOUT_MS: 15000,
+  STORES: new Set(['items', 'completions']),
+  blankState() { return { id: 'deskState', rx: 0, applied: {}, acks: [], sig: null, okAt: null, err: null }; },
+  load(secrets) {
+    const c = secrets.find(s => s.id === 'deskHub');
+    this.cfg = c && typeof c.url === 'string' && typeof c.key === 'string' ? { id: 'deskHub', url: c.url, key: c.key } : null;
+    const st = secrets.find(s => s.id === 'deskState');
+    this.st = Object.assign(this.blankState(), st || {});
+    if (!this.st.applied || typeof this.st.applied !== 'object') this.st.applied = {};
+    if (!Array.isArray(this.st.acks)) this.st.acks = [];
+  },
+  on() { return !!(this.cfg && this.cfg.url && this.cfg.key); },
+  saveState() {
+    const st = Object.assign({}, this.st, { applied: Object.assign({}, this.st.applied), acks: this.st.acks.slice() });
+    return persist([{ store: 'secrets', put: st }], { silent: true });
+  },
+  // Settings → Linked apps. A blank field keeps what's saved; unlink() clears both. A new hub address starts fresh.
+  async setLink(rawUrl, rawKey) {
+    const u = Game.deskNormalizeUrl(rawUrl);
+    if (!u.ok) return u;
+    const key = String(rawKey || '').trim();
+    if (key && !/^[\x21-\x7e]{8,256}$/.test(key)) return { ok: false, error: 'That app key doesn’t look right (8–256 characters, no spaces).' };
+    const prev = this.cfg || { id: 'deskHub', url: '', key: '' };
+    const next = { id: 'deskHub', url: u.url || prev.url, key: key || prev.key };
+    if (!next.url && !next.key) return { ok: true, changed: false };
+    const ops = [{ store: 'secrets', put: Object.assign({}, next) }];
+    if (next.url !== prev.url) { this.st = this.blankState(); ops.push({ store: 'secrets', put: this.blankState() }); }
+    this.cfg = next;
+    await persist(ops, { silent: true });
+    return { ok: true, changed: true };
+  },
+  async unlink() {
+    clearTimeout(this.t);
+    this.cfg = null; this.st = this.blankState();
+    await persist([{ store: 'secrets', del: 'deskHub' }, { store: 'secrets', del: 'deskState' }], { silent: true });
+  },
+  // Called by persist() for item/completion writes (local check-offs and check-offs that arrive through sync).
+  watches(ops) { return ops.some(o => this.STORES.has(o.store)); },
+  queue(ms) {
+    if (!this.on() || !booted) return;
+    clearTimeout(this.t);
+    this.t = setTimeout(() => { this.t = 0; this.send(); }, ms === undefined ? this.DEBOUNCE_MS : ms);
+  },
+  flush() { if (this.t && this.on()) { clearTimeout(this.t); this.t = 0; this.send({ keepalive: true }); } },
+  async call(method, path, body, opts) {
+    const headers = { 'X-Desk-Key': this.cfg.key };
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    const r = await fetchT(this.cfg.url + path, {
+      method, headers, body, mode: 'cors', cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', keepalive: !!(opts && opts.keepalive)
+    }, this.TIMEOUT_MS);
+    let json = null;
+    if (r.ok) { try { json = await r.json(); } catch (e) { json = null; } }
+    return { ok: r.ok, status: r.status, json };
+  },
+  summary() { return Game.deskSummary(gameState(), IDX, TOTALS, todayKey(), new Date().toISOString(), this.st.acks); },
+  // Publish if what the desk would show changed, or acks are waiting. Runs after pending saves (persist) finish.
+  async send(opts) {
+    if (!this.on()) return false;
+    if (this.busy) { this.again = true; return false; }
+    this.busy = true;
+    try {
+      await writeQueue;
+      const sum = this.summary();
+      const sig = Game.deskSignature(sum);
+      if (!(opts && opts.force) && sig === this.st.sig && !sum.acks.length) return true;
+      const fit = Game.deskBody(sum);
+      const sent = new Set(fit.summary.acks);
+      let r = null;
+      try { r = await this.call('POST', 'api/in/habits', fit.body, opts); } catch (e) { r = null; }
+      if (r && r.ok) {
+        this.st.acks = this.st.acks.filter(a => !sent.has(a));
+        this.st.sig = fit.dropped ? null : sig; // a trimmed summary is resent whole once it fits
+        this.st.okAt = Date.now(); this.st.err = null;
+      } else {
+        this.st.err = !r ? 'offline' : r.status === 404 || r.status === 401 || r.status === 403 ? 'key' : r.status === 400 ? 'payload' : 'server';
+        if (r) console.warn('desk: hub answered', r.status);
+      }
+      await this.saveState();
+      return !!(r && r.ok);
+    } catch (e) {
+      console.warn('desk: publish skipped');
+      return false;
+    } finally {
+      this.busy = false;
+      if (this.again) { this.again = false; this.queue(); }
+    }
+  },
+  // On launch and when the app comes to the foreground: sync first (so other devices' check-offs are here), then desk
+  // commands, then CBE lift sessions, then publish (with acks).
+  async pass(opts) {
+    if (!this.on() || !booted || this.passing) return;
+    this.passing = true;
+    try {
+      if (Sync.active()) { try { await Promise.race([Sync.run(), new Promise(r => setTimeout(r, 8000))]); } catch (e) { /* sync reports its own errors */ } }
+      const done = [];
+      try { done.push(...await this.pullCommands()); } catch (e) { console.warn('desk: commands skipped'); }
+      try { done.push(...await this.pullEvents()); } catch (e) { console.warn('desk: lift sessions skipped'); }
+      if (done.length) { render(); toast(done.length === 1 ? done[0] : `Desk: ${done.length} updates`); }
+      await this.send(opts);
+    } finally { this.passing = false; }
+  },
+  async pullCommands() {
+    const r = await this.call('GET', 'api/app/cmds');
+    if (!r.ok || !r.json || !Array.isArray(r.json.cmds)) { if (!r.ok) this.st.err = r.status === 404 ? 'key' : 'server'; return []; }
+    const tk = todayKey(), now = Date.now();
+    this.st.applied = Game.deskPruneApplied(this.st.applied, now);
+    const plan = Game.deskPlanCommands(r.json.cmds, tk, this.st.applied);
+    const notes = [];
+    for (const c of plan.apply) {
+      let res;
+      try { res = applyDeskCommand(c, tk); } catch (e) { console.warn('desk: a command failed; it will be retried'); continue; }
+      this.st.applied[c.id] = now;
+      this.st.acks.push(c.id);
+      if (res && res.note) notes.push(res.note);
+    }
+    if (this.st.acks.length > Game.DESK.ACKS_MAX * 4) this.st.acks = this.st.acks.slice(-Game.DESK.ACKS_MAX * 4);
+    if (plan.apply.length) await this.saveState();
+    return notes;
+  },
+  async pullEvents() {
+    const since = Number(this.st.rx) > 0 ? '?since=' + encodeURIComponent(String(Math.floor(this.st.rx))) : '';
+    const r = await this.call('GET', 'api/app/events' + since);
+    if (!r.ok || !r.json || !Array.isArray(r.json.events)) return [];
+    const plan = Game.deskPlanEvents(r.json.events, todayKey(), this.st.rx);
+    const lift = Game.findLiftHabit(S.items);
+    const notes = [];
+    if (lift) {
+      for (const c of plan.credit) {
+        if (S.completions.some(x => x.id === c.completionId)) continue; // this device or another already credited it
+        const n = completeItem(lift.id, c.date, { idGen: Game.deskIdGen(c.completionId), quiet: true });
+        if (n) notes.push(c.date === todayKey() ? `Lift credited from CBE` : `Lift credited for ${Game.dayName(Game.weekdayOf(c.date))}`);
+      }
+      // Without a Lift habit the cursor stays put, so this week's sessions still count once one is added.
+      if (plan.maxRx > (Number(this.st.rx) || 0)) { this.st.rx = plan.maxRx; await this.saveState(); }
+    }
+    return notes;
+  },
+  statusText() {
+    if (!this.cfg || (!this.cfg.url && !this.cfg.key)) return 'Off';
+    if (!this.cfg.url) return 'Needs the hub URL';
+    if (!this.cfg.key) return 'Needs the app key';
+    if (this.st.err === 'key') return 'Key not accepted';
+    if (this.st.err === 'payload') return 'Hub refused the summary';
+    // The hub answers a wrong key or path with a bare 404 and no CORS headers, so the browser can't tell it from
+    // being offline: say both.
+    if (this.st.err) return 'Hub didn’t answer · check URL and key';
+    if (this.st.okAt) return 'Sent ' + new Date(this.st.okAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    return 'Linked';
+  }
+};
+// A tap-to-check command from the desk, applied like a tap in the app (check = one check-in for count habits).
+// The command id becomes the completion id, so two devices applying it write one synced record.
+function applyDeskCommand(cmd, tk) {
+  const it = itemById(cmd.item);
+  if (!it || it.parentId || it.type !== 'habit') return { result: 'missing' };
+  if (cmd.op === 'check') {
+    if (S.completions.some(x => x.id === cmd.id)) return { result: 'already' }; // another device applied it; sync brought it here
+    if (Game.isDone(it, Game.byId(S.items), IDX, tk)) return { result: 'already' };
+    const n = completeItem(it.id, tk, { idGen: Game.deskIdGen(cmd.id), quiet: true });
+    return { result: n ? 'checked' : 'none', note: n ? `Desk: checked ${it.text}` : null };
+  }
+  const plan = Game.planUncomplete(gameState(), it.id, new Date(), { date: tk });
+  if (!plan.removeCompletionIds.length) return { result: 'already' };
+  removeCompletions(plan.removeCompletionIds);
+  return { result: 'unchecked', note: `Desk: unchecked ${it.text}` };
+}
+function deskSettingsHTML() {
+  const on = Desk.on(), has = !!Desk.cfg;
+  return `<div class="group-h">Linked apps</div>
+    <div class="grp">
+      <div class="fld"><span class="l">Hub URL</span><input type="password" id="hub-url" placeholder="${has && Desk.cfg.url ? 'Saved' : 'https://…'}" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Hub URL"></div>
+      <div class="fld"><span class="l">App key</span><input type="password" id="hub-key" placeholder="${has && Desk.cfg.key ? 'Saved' : 'Habits key'}" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="App key"></div>
+      <button class="fld tap" data-act="hub-save" style="width:100%;text-align:left"><span class="l action">Save link</span><span class="v" id="hubstatus">${esc(Desk.statusText())}</span></button>
+      ${on ? `<button class="fld tap" data-act="hub-send" style="width:100%;text-align:left"><span class="l action">Send to desk now</span></button>` : ''}
+      ${has ? `<button class="fld tap" data-act="hub-unlink" style="width:100%;text-align:left"><span class="l danger">Unlink desk</span></button>` : ''}
+    </div>
+    <div class="note">Desk hub: sends today’s habits, your level and Lift streak, picks up check-offs you tap on the desk, and credits Lift for CBE sessions. The URL and key stay on this device only: never synced, exported or shown. Leave both blank to keep it off.</div>`;
+}
+async function saveDeskLink() {
+  const u = $('#hub-url'), k = $('#hub-key');
+  const res = await Desk.setLink(u ? u.value : '', k ? k.value : '');
+  if (!res.ok) { toast(res.error); return; }
+  if (u) u.value = ''; if (k) k.value = '';
+  if (res.changed) toast(Desk.on() ? 'Desk linked on this device' : 'Saved. Add the other field to link the desk');
+  render();
+  if (Desk.on()) Desk.pass({ force: true }).then(() => { const el = $('#hubstatus'); if (el) el.textContent = Desk.statusText(); });
+}
 
 // ----- sync UI -----
 function syncSettingsHTML() {
@@ -3422,6 +3676,8 @@ document.addEventListener('click', e => {
     case 'day-lists': createDayLists(t.dataset.kind); break;
     // habits
     case 'habit-new': Sheet.push(habitSheet()); break;
+    case 'habit-sort': if (Game.HABIT_SORTS.includes(t.dataset.v)) { saveSettings({ habitSort: t.dataset.v }); render(); } break; // this device only (not in SYNCED_SETTINGS)
+    case 'recap-dismiss': saveSettings({ recapDismissed: t.dataset.v }); render(); break; // this device only (not in SYNCED_SETTINGS)
     case 'habit-suggest': Sheet.push(suggestSheet()); break;
     case 'merge-habits': mergePrompt(t.dataset.key); break;
     case 'h-kind': { const s = Sheet.top(); s.flush(); s.draft.kind = t.dataset.v; Sheet.rerender(); break; }
@@ -3486,6 +3742,9 @@ document.addEventListener('click', e => {
     case 'erase': eraseAll(); break;
     case 'key-save': saveApiKey($('#apikey').value); break;
     case 'key-clear': clearApiKey(); break;
+    case 'hub-save': saveDeskLink(); break;
+    case 'hub-send': Desk.pass({ force: true }).then(() => { const el = $('#hubstatus'); if (el) el.textContent = Desk.statusText(); }); break;
+    case 'hub-unlink': if (confirm('Unlink the desk on this device? The desk stops getting updates from here.')) Desk.unlink().then(() => { toast('Desk unlinked'); render(); }); break;
     case 'copy-prompt': copyPastePrompt(); break;
     // sync
     case 'sync-signin': if (Sync.cfg) Sheet.push(syncSignInSheet()); break;
@@ -3527,10 +3786,10 @@ window.addEventListener('focusin', () => { setTimeout(() => window.scrollTo(0, 0
 let lastTk = null;
 setInterval(() => { if (!booted) return; const tk = todayKey(); if (tk !== lastTk) { lastTk = tk; softRender(); } }, 60000);
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden') { flushReviewSave(); if (booted) Sync.flushNow(); }
-  if (document.visibilityState === 'visible' && booted) { softRender(); SkillAI.schedule(1500); Sync.retryMs = 0; Sync.run(); }
+  if (document.visibilityState === 'hidden') { flushReviewSave(); if (booted) { Sync.flushNow(); Desk.flush(); } }
+  if (document.visibilityState === 'visible' && booted) { softRender(); SkillAI.schedule(1500); Sync.retryMs = 0; Sync.run(); Desk.pass(); }
 });
-window.addEventListener('online', () => { if (booted) { SkillAI.schedule(1000); Sync.retryMs = 0; Sync.run(); } });
+window.addEventListener('online', () => { if (booted) { SkillAI.schedule(1000); Sync.retryMs = 0; Sync.run(); if (Desk.st && Desk.st.err) Desk.queue(0); } });
 window.addEventListener('offline', () => { if (booted && Sync.active()) Sync.setStatus('offline'); });
 
 // ---------- service worker (offline + update toast) ----------
@@ -3549,7 +3808,7 @@ if ('serviceWorker' in navigator) {
 // ---------- boot ----------
 async function boot() {
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch (e) { /* ignore */ }
-  if (IS_BETA) { const b = document.createElement('div'); b.className = 'beta-badge'; b.textContent = 'BETA'; document.body.appendChild(b); }
+  if (IS_BETA) { const b = document.createElement('div'); b.className = 'beta-badge'; b.textContent = 'BETA'; b.setAttribute('aria-hidden', 'true'); document.body.appendChild(b); }
   const [categories, items, completions, achievements, settings, secrets, skills, reviews, syncmeta] = await Promise.all(DB.STORES.map(s => DB.getAll(s)));
   const t = nowIso();
   S.settings = settings.find(s => s.id === 'settings') || null;
@@ -3588,6 +3847,7 @@ async function boot() {
   }
   const key = secrets.find(s => s.id === 'anthropicKey'); S.apiKey = key ? key.value : null;
   Sync.load(secrets, syncmeta);
+  Desk.load(secrets);
   recompute();
   lastTk = todayKey();
   lastRoot = Game.startPage(S.settings);
@@ -3600,6 +3860,7 @@ async function boot() {
   }
   SkillAI.schedule(migratedFrom ? 2500 : 1500);
   Sync.start();
+  Desk.pass();
 }
 boot().catch(err => { console.error(err); app.innerHTML = `<div class="screen"><div class="intro"><h1>Couldn't start</h1><p>${esc(err && err.message || err)}</p><p>If this keeps happening, the browser may be blocking storage (private mode?).</p></div></div>`; });
 </script>
