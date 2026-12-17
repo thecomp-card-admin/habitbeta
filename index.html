@@ -4136,7 +4136,16 @@ async function boot() {
   Sync.start();
   Desk.pass();
 }
-boot().catch(err => { console.error(err); app.innerHTML = `<div class="screen"><div class="intro"><h1>Couldn't start</h1><p>${esc(err && err.message || err)}</p><p>If this keeps happening, the browser may be blocking storage (private mode?).</p></div></div>`; });
+// Mixed release guard (1.5.0): index.html and game.js must come from the same release. If the browser handed us an
+// older game.js from its HTTP cache, fetch a fresh copy past the cache once and reload (never loops: one try per release).
+function releaseMismatch() {
+  if (Game.RELEASE === APP_VERSION) return false;
+  const k = 'reps-release-retry-' + APP_VERSION;
+  try { if (sessionStorage.getItem(k)) return false; sessionStorage.setItem(k, '1'); } catch (e) { return false; }
+  fetch('game.js', { cache: 'reload' }).catch(() => null).then(() => location.reload());
+  return true;
+}
+if (!releaseMismatch()) boot().catch(err => { console.error(err); app.innerHTML = `<div class="screen"><div class="intro"><h1>Couldn't start</h1><p>${esc(err && err.message || err)}</p><p>If this keeps happening, the browser may be blocking storage (private mode?).</p></div></div>`; });
 </script>
 </body>
 </html>
