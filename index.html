@@ -3266,7 +3266,9 @@ var Desk = {
     if (!this.cfg.key) return 'Needs the app key';
     if (this.st.err === 'key') return 'Key not accepted';
     if (this.st.err === 'payload') return 'Hub refused the summary';
-    if (this.st.err) return 'Hub didn’t answer · will retry';
+    // The hub answers a wrong key or path with a bare 404 and no CORS headers, so the browser can't tell it from
+    // being offline: say both.
+    if (this.st.err) return 'Hub didn’t answer · check URL and key';
     if (this.st.okAt) return 'Sent ' + new Date(this.st.okAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     return 'Linked';
   }
