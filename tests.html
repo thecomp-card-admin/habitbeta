@@ -432,6 +432,70 @@ test('streak: a long run (400 days) resolves without a cap', () => {
   for (let i = 0; i < 400; i++) { cs.push(comp('h', k)); k = G.addDays(k, 1); }
   assert.deepEqual(G.streak(h, idx(cs), G.addDays(k, -1)), { current: 400, best: 400 });
 });
+// ---------- streak freezes (1.4.3) ----------
+group('Streak freezes');
+const runOf = (start, n) => { const a = []; let k = start; for (let i = 0; i < n; i++) { a.push(k); k = G.addDays(k, 1); } return a; };
+test('freeze: 7 days in a row earn one; 6 earn none', () => {
+  const h = habit('h', ALL);
+  assert.equal(G.habitStreak(h, idx(runOf('2026-12-01', 6).map(d => comp('h', d))), '2026-12-06').freezes, 0);
+  const s = G.habitStreak(h, idx(runOf('2026-12-01', 7).map(d => comp('h', d))), '2026-12-07');
+  assert.equal(s.freezes, 1); assert.equal(s.current, 7); assert.equal(s.toNext, 7);
+});
+test('freeze: a missed day is covered, the run continues and the frozen day adds nothing', () => {
+  const h = habit('h', ALL);
+  const cs = runOf('2026-12-01', 7).concat(['2026-12-09', '2026-12-10']).map(d => comp('h', d)); // 12-08 missed
+  const s = G.habitStreak(h, idx(cs), '2026-12-10');
+  assert.deepEqual([s.current, s.best, s.freezes, s.frozen], [9, 9, 0, ['2026-12-08']]);
+  assert.equal(G.streak(h, idx(cs), '2026-12-10').current, 2, 'the raw streak is unchanged');
+});
+test('freeze: holds at most two; a third miss in a row breaks the run', () => {
+  const h = habit('h', ALL);
+  const done = runOf('2026-11-01', 21);
+  assert.equal(G.habitStreak(h, idx(done.map(d => comp('h', d))), '2026-11-21').freezes, 2, '21 days earn 3, capped at 2');
+  const s = G.habitStreak(h, idx(done.map(d => comp('h', d))), '2026-11-24'); // 22, 23 frozen; 24 is today, still open
+  assert.deepEqual([s.current, s.freezes, s.frozen], [21, 0, ['2026-11-22', '2026-11-23']]);
+  const t = G.habitStreak(h, idx(done.map(d => comp('h', d))), '2026-11-25'); // 24 missed with no freeze left
+  assert.deepEqual([t.current, t.best], [0, 21]);
+});
+test('freeze: today still open never spends one', () => {
+  const h = habit('h', ALL);
+  const s = G.habitStreak(h, idx(runOf('2026-12-01', 7).map(d => comp('h', d))), '2026-12-08');
+  assert.deepEqual([s.current, s.freezes, s.frozen.length], [7, 1, 0]);
+});
+test('freeze: a late check-off this week gives the freeze back', () => {
+  const h = habit('h', ALL);
+  const cs = runOf('2026-12-07', 7).concat(['2026-12-15']).map(d => comp('h', d)); // Mon 14 missed, seen Wed 16
+  assert.deepEqual(G.habitStreak(h, idx(cs), '2026-12-16').frozen, ['2026-12-14']);
+  cs.push(comp('h', '2026-12-14'));
+  const s = G.habitStreak(h, idx(cs), '2026-12-16');
+  assert.deepEqual([s.current, s.freezes, s.frozen.length], [9, 1, 0]);
+});
+test('freeze: counts scheduled days only (weekly habit)', () => {
+  const h = habit('h', [1]); // Mondays
+  const mondays = []; let k = '2026-10-05'; for (let i = 0; i < 7; i++) { mondays.push(k); k = G.addDays(k, 7); }
+  const cs = mondays.map(d => comp('h', d)); // 7 Mondays in a row → 1 freeze
+  const s = G.habitStreak(h, idx(cs), G.addDays(mondays[6], 8)); // next Monday missed, seen Tuesday
+  assert.deepEqual([s.current, s.freezes, s.frozen], [7, 0, [G.addDays(mondays[6], 7)]]);
+});
+test('freeze: a count habit needs its full target for a day to count', () => {
+  const h = habit('h', ALL, { timesPerDay: 2 });
+  const cs = runOf('2026-12-01', 7).flatMap(d => [comp('h', d), comp('h', d)]);
+  cs.pop(); // the 7th day is only half done
+  const s = G.habitStreak(h, idx(cs), '2026-12-08');
+  assert.equal(s.freezes, 0, 'only 6 full days'); assert.equal(s.current, 0, 'day 7 missed with no freeze');
+});
+test('freeze: week strip marks covered days; desk summary and achievements use the frozen streak', () => {
+  const h = habit('h', ALL);
+  const cs = runOf('2026-12-07', 7).concat(['2026-12-15', '2026-12-16']).map(d => comp('h', d));
+  const strip = G.weekStrip(h, G.byId([h]), idx(cs), '2026-12-16');
+  assert.deepEqual(strip.filter(c => c.frozen).map(c => c.date), ['2026-12-14']);
+  const ctx = { state: mkState([h], cs), index: idx(cs), itemsById: G.byId([h]), todayKey: '2026-12-16' };
+  assert.equal(G.achievementProgress(ach({ kind: 'streak', threshold: 9 }), ctx).value, 9);
+});
+test('freeze: tasks, sub-tasks and empty history', () => {
+  assert.equal(G.habitStreak(task('t'), idx([]), '2026-12-16').current, 0);
+  assert.deepEqual(G.habitStreak(habit('h', ALL), idx([]), '2026-12-16'), { current: 0, best: 0, freezes: 0, frozen: [], toNext: 7 });
+});
 test('dayKey: 3:59 AM belongs to yesterday on DST days too', () => {
   assert.equal(G.dayKey(D(2027, 3, 14, 3, 59), 4), '2027-03-13');
   assert.equal(G.dayKey(D(2026, 11, 1, 3, 59), 4), '2026-10-31');

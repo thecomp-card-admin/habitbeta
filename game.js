@@ -424,6 +424,39 @@ var Game = (function () {
     return { current, best: Math.max(best, current) };
   }
 
+  // ---------- streak freezes (1.4.2) ----------
+  // Per habit: every FREEZE_EVERY scheduled days done in a row earn a freeze (hold at most FREEZE_MAX). A missed
+  // scheduled day (one that has ended) spends a freeze automatically, so the streak survives; the frozen day itself
+  // doesn't add to the count. Derived from check-ins alone: nothing is stored or synced, every device agrees, and a
+  // late check-off this week gives the freeze back. Today, until it's over, is never a miss.
+  const FREEZE_EVERY = 7, FREEZE_MAX = 2;
+  // → { current, best, freezes (held now), frozen: [dayKey] (days a freeze covered, oldest first), toNext (days to the next freeze; 0 when full) }
+  function habitStreak(item, index, todayKey) {
+    const none = { current: 0, best: 0, freezes: 0, frozen: [], toNext: FREEZE_EVERY };
+    if (!item || item.type !== 'habit' || !item.repeat || item.parentId || !isDayKey(todayKey)) return none;
+    const target = targetOf(item);
+    const counts = new Map();
+    for (const c of completionsFor(index, item.id)) counts.set(c.dayKey, (counts.get(c.dayKey) || 0) + 1);
+    const doneOn = k => (counts.get(k) || 0) >= target;
+    const keys = [...counts.keys()].filter(k => isDayKey(k) && k <= todayKey && doneOn(k) && isScheduledOn(item, k)).sort();
+    if (!keys.length) return none;
+    let run = 0, best = 0, tokens = 0, since = 0;
+    const frozen = [];
+    for (let k = keys[0]; k <= todayKey; k = addDays(k, 1)) {
+      if (!isScheduledOn(item, k)) continue;
+      if (doneOn(k)) {
+        run++; since++;
+        if (run > best) best = run;
+        if (since >= FREEZE_EVERY) { since = 0; if (tokens < FREEZE_MAX) tokens++; }
+      } else if (k === todayKey) {
+        // still open today: neither done nor missed
+      } else if (run > 0 && tokens > 0) {
+        tokens--; frozen.push(k);
+      } else { run = 0; since = 0; }
+    }
+    return { current: run, best, freezes: tokens, frozen, toNext: tokens >= FREEZE_MAX ? 0 : FREEZE_EVERY - since };
+  }
+
   function makeCompletion(item, kind, categoryId, skillId, todayKey, nowIso, idGen) {
     return {
       id: idGen(), itemId: item.id, categoryId, skillId: skillId || null, kind, dayKey: todayKey, at: nowIso,
@@ -550,8 +583,9 @@ var Game = (function () {
   }
   // Monday → Sunday cells of the current week for a habit (Habits page).
   function weekStrip(item, itemsById, index, todayKey) {
+    const frozen = new Set(habitStreak(item, index, todayKey).frozen);
     return weekDates(todayKey).map(date => Object.assign(dayState(item, itemsById, index, date, todayKey), {
-      weekday: weekdayOf(date), scheduled: isScheduledOn(item, date)
+      weekday: weekdayOf(date), scheduled: isScheduledOn(item, date), frozen: frozen.has(date)
     }));
   }
   // Top-level habits that share a name (e.g. "Prayer" added to several day lists). Oldest first.
@@ -707,7 +741,7 @@ var Game = (function () {
     const yearIndex = indexCompletions(inYear);
     const endKey = todayKey && todayKey.slice(0, 4) === y ? todayKey : `${y}-12-31`;
     const streaks = (state.items || []).filter(it => it.type === 'habit' && !it.parentId && it.repeat && habitCount.has(it.id))
-      .map(it => ({ itemId: it.id, text: it.text, best: streak(it, yearIndex, endKey).best }))
+      .map(it => ({ itemId: it.id, text: it.text, best: habitStreak(it, yearIndex, endKey).best }))
       .filter(s => s.best > 1).sort((a, b) => b.best - a.best || a.text.localeCompare(b.text)).slice(0, 3);
     const xpBefore = sumXp(before), xp = sumXp(inYear);
     const bySkillBefore = xpTotals(before).bySkill, bySkillYear = xpTotals(inYear).bySkill;
@@ -837,13 +871,13 @@ var Game = (function () {
       case 'streak': {
         if (scope.type === 'item') {
           const it = ctx.itemsById.get(scope.id);
-          value = it ? streak(it, ctx.index, ctx.todayKey).current : 0;
+          value = it ? habitStreak(it, ctx.index, ctx.todayKey).current : 0;
         } else {
           for (const it of ctx.state.items) {
             if (it.type !== 'habit' || it.parentId) continue;
             if (scope.type === 'category' && it.categoryId !== scope.id) continue;
             if (scope.type === 'skill' && it.skillId !== scope.id) continue;
-            value = Math.max(value, streak(it, ctx.index, ctx.todayKey).current);
+            value = Math.max(value, habitStreak(it, ctx.index, ctx.todayKey).current);
           }
         }
         break;
@@ -1585,7 +1619,7 @@ var Game = (function () {
     if (!lift) return { strength, liftStreak: 0, week: 0 };
     const ws = weekStartKey(todayKey);
     const week = completionsFor(index, lift.id).filter(c => c.dayKey >= ws && c.dayKey <= todayKey).length;
-    return { strength, liftStreak: streak(lift, index, todayKey).current, week };
+    return { strength, liftStreak: habitStreak(lift, index, todayKey).current, week };
   }
   // Summary payload (v1 + h[].i, gym, acks). Habits scheduled today, in app order, names capped at 60 characters.
   function deskSummary(state, index, totals, todayKey, nowIso, acks) {
@@ -1593,7 +1627,7 @@ var Game = (function () {
     const h = state.items
       .filter(i => i.type === 'habit' && !i.parentId && i.repeat && isScheduledOn(i, todayKey))
       .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0)).slice(0, DESK.HABITS_MAX)
-      .map(i => { const s = doneState(i, ib, index, todayKey); return { i: String(i.id), n: capChars(i.text, DESK.NAME_MAX), d: s.done, c: s.count, t: s.target, s: streak(i, index, todayKey).current }; });
+      .map(i => { const s = doneState(i, ib, index, todayKey); return { i: String(i.id), n: capChars(i.text, DESK.NAME_MAX), d: s.done, c: s.count, t: s.target, s: habitStreak(i, index, todayKey).current }; });
     const L = levelFromXp(totals.overall);
     return { v: 1, kind: 'habits', day: todayKey, at: nowIso, lvl: L.level, into: L.into, need: L.needed, xp: totals.overall, h,
       gym: deskGym(state, index, totals, todayKey), acks: (acks || []).filter(a => DESK_ID_RE.test(String(a))).slice(-DESK.ACKS_MAX) };
@@ -1675,7 +1709,7 @@ var Game = (function () {
     if (mode === 'az') return list.sort((a, b) => String(a.text || '').localeCompare(String(b.text || ''), undefined, { sensitivity: 'base', numeric: true }) || byOrder(a, b));
     if (!ctx || !ctx.index || !ctx.todayKey) return list;
     if (mode === 'streak') {
-      const st = new Map(list.map(h => [h.id, streak(h, ctx.index, ctx.todayKey)]));
+      const st = new Map(list.map(h => [h.id, habitStreak(h, ctx.index, ctx.todayKey)]));
       return list.sort((a, b) => st.get(b.id).current - st.get(a.id).current || st.get(b.id).best - st.get(a.id).best || byOrder(a, b));
     }
     if (mode === 'due') {
@@ -1766,7 +1800,7 @@ var Game = (function () {
     // skills
     inferSkill, resolveSkill, matchByName, normWords, keywordForms,
     // completions
-    indexCompletions, completionsFor, countOn, byId, rootOf, targetOf, kindOf, doneState, isDone, streak,
+    indexCompletions, completionsFor, countOn, byId, rootOf, targetOf, kindOf, doneState, isDone, streak, habitStreak, FREEZE_EVERY, FREEZE_MAX,
     planComplete, planUncomplete, completionsToReassign,
     // reviews
     ANNUAL_QUESTIONS, INTEGRITY_QUESTIONS, VALUE_SUGGESTIONS, reviewId, normalizeReview, normalizeCoreValue, reviewDue,

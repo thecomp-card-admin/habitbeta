@@ -274,6 +274,7 @@ a { color: var(--tint); text-decoration: none; }
 .ovr-k { color: var(--text2); font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .4px; }
 .ovr-lv { font-size: 30px; font-weight: 800; letter-spacing: -.3px; line-height: 1.15; }
 .ovr-next { color: var(--text2); font-size: 13px; margin-top: 2px; }
+.banner.freeze .ic { background: linear-gradient(135deg, #8fdcff, #32ade6); }
 .banner.rankup .ic { background: linear-gradient(135deg, #bf5af2, #ff9f0a); }
 .ovr-xp { text-align: right; color: var(--text2); font-size: 14px; font-variant-numeric: tabular-nums; line-height: 1.35; }
 .ovr .bar { height: 10px; border-radius: 5px; margin-top: 10px; }
@@ -430,6 +431,10 @@ a { color: var(--tint); text-decoration: none; }
 .wkc.partial .o { border-color: var(--c, var(--tint-fill)); }
 .wkc.today:not(.done) .o { border-color: var(--tint); border-width: 2px; }
 .wkc.future .o { border-style: dashed; opacity: .5; }
+.wkc.frozen .o { background: rgba(90,200,250,.22); border-color: #5ac8fa; }
+.wkc.frozen .o::after { content: '❄'; font-size: 13px; line-height: 1; color: #1a8fd0; }
+@media (prefers-color-scheme: dark) { .wkc.frozen .o::after { color: #8fdcff; } }
+.frz { color: #1a8fd0; font-weight: 600; } @media (prefers-color-scheme: dark) { .frz { color: #8fdcff; } }
 .wkc.off .o { border: 0; width: 6px; height: 6px; margin: 9px 0; background: var(--fill2); }
 .wkc.off.done .o { width: 24px; height: 24px; margin: 0; background: var(--c, var(--tint-fill)); }
 button.wkc:active { background: var(--fill); }
@@ -522,7 +527,7 @@ body.has-newrem .toast, body.has-newrem .boost { bottom: calc(var(--sab) + 136px
 <script src="game.js"></script>
 <script>
 'use strict';
-const APP_VERSION = '1.4.2';
+const APP_VERSION = '1.4.3';
 // 'stable' for the live app; 'beta' for the side-by-side test copy (own database, name, icon and cache).
 const CHANNEL = 'beta';
 const IS_BETA = CHANNEL === 'beta';
@@ -744,6 +749,8 @@ function completeItem(id, day, opts) {
   opts = opts || {};
   const anchor = opts.anchor;
   const before = TOTALS;
+  const habit = (() => { const x = itemById(id); const r = x && x.parentId ? itemById(x.parentId) : x; return r && r.type === 'habit' ? r : null; })();
+  const freezesBefore = habit ? Game.habitStreak(habit, IDX, todayKey()).freezes : 0;
   const plan = Game.planComplete(gameState(), id, new Date(), Object.assign({ date: day }, opts.idGen ? { idGen: opts.idGen } : {}));
   if (plan.blocked) return -1;
   if (!plan.completions.length) return 0;
@@ -763,6 +770,7 @@ function completeItem(id, day, opts) {
     Boost.show(gainsBySkill(plan.completions), before, TOTALS, plan.late ? `Logged for ${Game.dayName(Game.weekdayOf(plan.dayKey))}` : null);
   }
   for (const ev of Game.diffLevels(before, TOTALS)) if (ev.scope === 'overall') FB.push(Object.assign(ev, { from: Game.levelFromXp(before.overall).level }));
+  if (habit && Game.habitStreak(habit, IDX, todayKey()).freezes > freezesBefore) FB.push({ type: 'freeze', text: habit.text });
   runAchievementChecks();
   render();
   if (plan.inferred.length || plan.completions.some(c => !c.skillId)) SkillAI.schedule(800);
@@ -1038,6 +1046,7 @@ function showBanner(ev) {
     const rank = ev.type === 'levelup' && ev.scope === 'overall' ? Game.rankUp(ev.from || ev.level - 1, ev.level) : null;
     if (rank) { icon = rank.icon; k = 'New rank'; v = `${rank.title} · Level ${ev.level}`; el.classList.add('rankup'); }
     else if (ev.type === 'levelup') { icon = '⬆️'; k = ev.scope === 'overall' ? `Level up · ${Game.rankFor(ev.level).title}` : `${(skillById(ev.id) || {}).name || 'Skill'} level up`; v = `Level ${ev.level}`; }
+    else if (ev.type === 'freeze') { icon = '❄️'; k = 'Streak freeze earned'; v = ev.text; el.classList.add('freeze'); }
     else { icon = ev.ach.icon || '🏆'; k = 'Achievement unlocked'; v = Game.achievementName(ev.ach); }
     el.innerHTML = `<div class="ic">${esc(icon)}</div><div><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div></div>`;
     document.body.appendChild(el);
@@ -1364,10 +1373,10 @@ function weekStripHTML(it, tk, ib) {
   const sk = skillById(it.skillId);
   const color = sk ? skColor(sk) : 'var(--tint)';
   return `<div class="wk" style="--c:${color}">${Game.weekStrip(it, ib, IDX, tk).map(c => {
-    const cls = ['wkc', c.when === 'today' ? 'today' : '', c.when === 'future' ? 'future' : '', c.done ? 'done' : '', !c.done && c.count > 0 ? 'partial' : '', c.scheduled ? '' : 'off'].join(' ');
+    const cls = ['wkc', c.when === 'today' ? 'today' : '', c.when === 'future' ? 'future' : '', c.done ? 'done' : '', !c.done && c.count > 0 ? 'partial' : '', c.scheduled ? '' : 'off', c.frozen && !c.done ? 'frozen' : ''].join(' ');
     const name = Game.dayName(c.weekday);
     const inner = `<span class="l">${Game.dayName(c.weekday, true)[0]}</span><span class="o">${!c.done && c.count > 0 ? c.count : ''}</span>`;
-    const state = c.done ? 'done' : c.count ? `${c.count} of ${c.target}` : c.when === 'future' ? 'upcoming' : c.scheduled ? 'not done' : 'not scheduled';
+    const state = c.done ? 'done' : c.frozen ? 'covered by a streak freeze' : c.count ? `${c.count} of ${c.target}` : c.when === 'future' ? 'upcoming' : c.scheduled ? 'not done' : 'not scheduled';
     // Scheduled days this week can be tapped: today, or an earlier day to log it late. Upcoming days are locked.
     if (c.scheduled && c.canLog) return `<button class="${cls}" data-act="toggle" data-id="${it.id}" data-date="${c.date}" aria-label="${name}, ${state}">${inner}</button>`;
     return `<div class="${cls}" aria-label="${name}, ${state}" role="img">${inner}</div>`;
@@ -1377,10 +1386,11 @@ function habitCardHTML(it, tk, ib) {
   const st = Game.doneState(it, ib, IDX, tk);
   const sk = skillById(it.skillId);
   const cat = catById(it.categoryId);
-  const streak = Game.streak(it, IDX, tk);
+  const streak = Game.habitStreak(it, IDX, tk);
   const partial = !st.done && st.target > 1 && st.count > 0;
   const meta = [`<span>${esc(Game.repeatLabel(it.repeat))}${st.target > 1 ? ` · ${st.count}/${st.target} today` : ''}</span>`];
   if (streak.current > 0) meta.push(`<span>🔥 ${streak.current}</span>`);
+  if (streak.freezes > 0) meta.push(`<span class="frz" title="Streak freezes" aria-label="${streak.freezes} streak freeze${streak.freezes === 1 ? '' : 's'}">❄️ ${streak.freezes}</span>`);
   meta.push(`<span class="chip">${sk ? esc(sk.icon) + ' ' + esc(sk.name) : 'No skill yet'} · ${Game.xpForTier(it.tier)} XP</span>`);
   if (cat) meta.push(`<span><i class="dot" style="display:inline-block;width:8px;height:8px;border-radius:4px;margin-right:4px;background:${catColor(cat)}"></i>${esc(cat.name)}</span>`);
   return `<div class="hcard" data-habit="${it.id}"><div class="hrow">
@@ -1404,7 +1414,7 @@ function renderHabits() {
       ${habits.length ? weekRecapHTML(tk) : ''}
       ${duplicateCardsHTML()}
       ${habits.map(h => habitCardHTML(h, tk, ib)).join('')}
-      ${habits.length ? `<div class="note" style="margin:6px 0 0;padding:0 4px">Tap an earlier day this week to log it late. It counts for that day’s streak.</div>` : `<div class="infocard"><div class="h">What daily habits make you better?</div><p>Pick a few suggestions or make your own. Daily habits show up in every day list on the Planner.</p><div class="acts"><button class="primary" data-act="habit-suggest">Pick habits</button><button data-act="habit-new">New Habit</button></div></div>`}
+      ${habits.length ? `<div class="note" style="margin:6px 0 0;padding:0 4px">Tap an earlier day this week to log it late. It counts for that day’s streak. Every ${Game.FREEZE_EVERY} days in a row earns a ❄️ streak freeze (hold ${Game.FREEZE_MAX}); a missed day uses one on its own.</div>` : `<div class="infocard"><div class="h">What daily habits make you better?</div><p>Pick a few suggestions or make your own. Daily habits show up in every day list on the Planner.</p><div class="acts"><button class="primary" data-act="habit-suggest">Pick habits</button><button data-act="habit-new">New Habit</button></div></div>`}
       ${habits.length ? `<div class="hfoot"><button data-act="habit-new">New Habit</button><button data-act="habit-suggest">Suggestions</button></div>` : ''}
     </div>
     ${tabBarHTML('habits')}
@@ -1557,7 +1567,7 @@ function rowHTML(it, ctx, inst) {
   if (!it.parentId) {
     if (it.type === 'task' && it.due) { const s = Game.dueStatus(it, ctx.tk); meta.push(`<span class="${s === 'overdue' ? 'over' : ''}">${esc(dueLabel(it.due, ctx.tk))}</span>`); }
     if (it.type === 'habit') {
-      const sk = Game.streak(it, IDX, ctx.tk);
+      const sk = Game.habitStreak(it, IDX, ctx.tk);
       if (sk.current > 0) meta.push(`<span>🔥 ${sk.current}</span>`);
       if (st.target > 1) meta.push(`<span>${st.count}/${st.target}${inst && day !== ctx.tk ? '' : ' today'}</span>`);
       else if (it.repeat && it.repeat.kind !== 'daily') meta.push(`<span>${esc(Game.repeatLabel(it.repeat))}</span>`);
@@ -1975,7 +1985,7 @@ function habitDeleteSheet(id) {
     render() {
       const it = itemById(id); if (!it) return '<div class="empty">This habit no longer exists.</div>';
       const tk = todayKey();
-      const st = Game.streak(it, IDX, tk);
+      const st = Game.habitStreak(it, IDX, tk);
       const total = Game.completionsFor(IDX, it.id).length;
       const kids = childrenOf(it.id).length;
       const points = [
@@ -2193,8 +2203,8 @@ function itemSheet(id) {
       const boosts = `<div class="grp"><div class="fld"><span class="l">Boosts<small class="srcnote">${esc(src)}</small></span><select id="f-skill" aria-label="Skill this boosts">${skOpts}</select></div></div>`;
       let stats = '';
       if (it.type === 'habit' && !parent) {
-        const sk = Game.streak(it, IDX, tk); const st = Game.doneState(it, ib, IDX, tk); const total = Game.completionsFor(IDX, it.id).length;
-        stats = `<div class="grp"><div class="stats"><div><div class="n">${st.count}${st.target > 1 ? '/' + st.target : ''}</div><div class="l">Today</div></div><div><div class="n">🔥 ${sk.current}</div><div class="l">Streak</div></div><div><div class="n">${fmtNum(total)}</div><div class="l">Total</div></div></div><div style="padding:0 12px 4px">${weekStripHTML(it, tk, ib).replace('class="wk"', 'class="wk" style="margin-left:0"')}</div><div class="note" style="margin-top:0;padding-top:4px">Best streak ${sk.best}. Tap an earlier day this week to log it late.</div></div>`;
+        const sk = Game.habitStreak(it, IDX, tk); const st = Game.doneState(it, ib, IDX, tk); const total = Game.completionsFor(IDX, it.id).length;
+        stats = `<div class="grp"><div class="stats"><div><div class="n">${st.count}${st.target > 1 ? '/' + st.target : ''}</div><div class="l">Today</div></div><div><div class="n">🔥 ${sk.current}</div><div class="l">Streak</div></div><div><div class="n">${fmtNum(total)}</div><div class="l">Total</div></div></div><div style="padding:0 12px 4px">${weekStripHTML(it, tk, ib).replace('class="wk"', 'class="wk" style="margin-left:0"')}</div><div class="note" style="margin-top:0;padding-top:4px">Best streak ${sk.best}. <span class="frz">❄️ ${sk.freezes} of ${Game.FREEZE_MAX} freezes</span>${sk.toNext ? `, next in ${sk.toNext} day${sk.toNext === 1 ? '' : 's'} in a row` : ''}. Tap an earlier day this week to log it late.</div></div>`;
       }
       return `<div class="grp"><div class="fld"><input type="text" id="f-text" class="big" value="${esc(it.text)}" placeholder="Title" autocapitalize="sentences"></div><div class="fld"><textarea id="f-notes" rows="2" placeholder="Notes">${esc(it.notes)}</textarea></div></div>
         ${typeBlock}
