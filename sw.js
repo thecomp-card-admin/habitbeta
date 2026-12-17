@@ -7,7 +7,7 @@
  * github.io origin, so each worker only ever deletes its own old caches.
  */
 const CACHE_PREFIX = 'habits-beta-v';
-const CACHE_VERSION = CACHE_PREFIX + '1.4.7';
+const CACHE_VERSION = CACHE_PREFIX + '1.5.0';
 // CORE must all load or the update waits; EXTRA (icons) is cached when it can be, so a missing icon never
 // stops the worker installing (1.3.0 shipped without icons/, and the whole offline cache failed with it).
 const CORE = ['./', './index.html', './game.js', './config.js', './manifest.webmanifest'];

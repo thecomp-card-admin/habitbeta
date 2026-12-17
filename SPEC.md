@@ -1,6 +1,6 @@
-# Habit & Task Tracker — Spec
+# Reps — Spec (formerly Habit & Task Tracker)
 
-Status: **r5 — v1.3 sync** (2026-10-04): optional sign-in that keeps every device in step through your own Supabase project. Built on r4 (v1.2 Planner, Habits, Review; 1.2.1 habit delete warning). Release `1.3.0`, data schema v3 (unchanged), IndexedDB v4, shipped as the side-by-side **beta**. r3 (v1.1 skills) was signed off 2026-10-01.
+Status: **r6 — v1.5 Reps** (2026-12-17): brand (mark, indigo accent), streak freezes, Today card, calmer celebrations, achievement ladders, goal-first onboarding, weekly goal, sound/vibration, hub reminders (app side). Data schema v3 and IndexedDB v4 unchanged; two optional fields (`item.remindAt`, settings `weeklyGoal`/`nudgeAt`). Earlier status: **r5 — v1.3 sync** (2026-10-04): optional sign-in that keeps every device in step through your own Supabase project. Built on r4 (v1.2 Planner, Habits, Review; 1.2.1 habit delete warning). Release `1.3.0`, data schema v3 (unchanged), IndexedDB v4, shipped as the side-by-side **beta**. r3 (v1.1 skills) was signed off 2026-10-01.
 
 ## 1. Scope
 
@@ -128,6 +128,14 @@ On first launch of 1.2 (or importing an older backup): lists get `days` from the
 - Foreground pass (launch and every return to the app): sync first, then `GET api/app/cmds` (today's commands not yet applied; check = one check-in, uncheck = remove the latest; the command id is the completion id, so devices dedupe through sync), then `GET api/app/events?since=<rx>` (CBE sessions on today or earlier this week credit the "Lift" habit as `cbe-<sessionId>`), then publish with `acks`. Applied ids kept 48 h.
 - Every hub call is wrapped: a missing, slow (15 s timeout) or failing hub never blocks a check-off; Settings shows the last status.
 
+### 4.12 Reps 1.5 rules (r6)
+- **Streak freezes** (`habitStreak`, per habit): every 7 scheduled days done in a row earn a freeze, hold at most 2; a missed scheduled day that has ended spends one automatically and keeps the streak alive without adding to it. Derived from completions only (no record, no sync change); a late check-off this week gives the freeze back. `streak()` stays the raw count; cards, rows, details, sort, streak achievements, Review's longest streaks and the desk summary use `habitStreak`.
+- **Today** (`todayProgress`): habits scheduled today + open tasks due today or earlier (or undated in today's day list) + tasks checked off today; each counts once.
+- **Achievement ladders** (`achievementGroups`): one entry per `seriesId`, next locked tier with progress, tiers won; closest-to-unlock first, finished last.
+- **Weekly goal** (`weekQuest`): this week's habit check-ins ÷ all scheduled slots Mon–Sun (upcoming days included, habits from their creation day); goal `settings.weeklyGoal` ∈ 50–100 step 10, default 80, synced.
+- **Reminders** (1.4.7, app side): `item.remindAt` "HH:MM" on top-level habits (synced with the item); evening nudge `settings.nudgeAt` "HH:MM" | null (off), unset = 20:00, synced. Desk summary adds `h[].r` and `rem: { eve, tz }` (IANA zone). The hub sends the pushes (Tech & Web).
+- **Per device, not synced:** `celeSound` (off), `celeBuzz` (on), plus the existing `habitSort`, `recapDismissed`.
+
 ## 5. Screens
 
 1. **Install gate** — as before; names "Habits β" in the beta.
@@ -189,6 +197,8 @@ v1.2 (2026-10-01/03, from testing): quick add from the main screen; keep Lists a
 v1.2.1 (2026-10-04, from beta testing): habits can be swipe-deleted like tasks, but deleting one shows a warning (streak lost, removed from every day) and needs a second confirm.
 
 v1.3 (2026-10-04): accounts + cloud sync on **Supabase** (Free plan while Virgil is the only user; Pro when others join), built into the beta now rather than after 1.2 sign-off; the beta becomes the daily app on every device. Sync is optional and offline-first; email + password sign-in with the account made in the dashboard and sign-ups off; the publishable key ships in config.js (public repo is fine); the API key stays per device. Computers get a centered layout.
+
+v1.5 (2026-12-17, VP): brand = refined loop + check mark, Reps indigo accent; streak freezes per habit (earn 1 per 7, hold 2, auto-spent); all of: Today card, celebration queue (chips + level/rank moments), grouped achievements, active skills first, goal-first onboarding, weekly goal, opt-in sound and vibration, reminders = evening nudge + per-habit times via the desk hub.
 
 ## 10. Verification
 
