@@ -54,7 +54,7 @@ try:
         check('link: preflight seen (custom header)', any(e['m'] == 'OPTIONS' for e in log))
         check('link: every call sends the key and JSON content type on POST', all(e['key_ok'] for e in log if e['m'] != 'OPTIONS') and posts(log)[0]['ctype'] == 'application/json')
         body = json.loads(posts(log)[0]['body'])
-        check('payload: v1 fields + h[].i + gym + acks', set(body) == {'v', 'kind', 'day', 'at', 'lvl', 'into', 'need', 'xp', 'h', 'gym', 'acks'} and all(set(h) == {'i', 'n', 'd', 'c', 't', 's'} for h in body['h']), list(body))
+        check('payload: v1 fields + h[].i + gym + rem + acks', set(body) == {'v', 'kind', 'day', 'at', 'lvl', 'into', 'need', 'xp', 'h', 'gym', 'rem', 'acks'} and all(set(h) - {'r'} == {'i', 'n', 'd', 'c', 't', 's'} for h in body['h']) and set(body['rem']) == {'eve', 'tz'}, list(body))
         check('payload: no task text, settings or link secrets', not any(s in posts(log)[0]['body'] for s in ['Call the bank', 'test-path-words', KEY, 'dayStartHour', 'supabase']))
         txt = page.inner_text('body')
         check('settings: URL and key never shown', 'test-path-words' not in txt and KEY not in txt and 'Saved' in page.inner_html('#app'))

@@ -1319,10 +1319,18 @@ var Game = (function () {
       due: type === 'task' && isDayKey(raw.due) ? raw.due : null,
       repeat: type === 'habit' ? normalizeRepeat(raw.repeat || { kind: 'daily' }, todayKey) : null,
       timesPerDay: type === 'habit' ? Math.min(99, targetOf(raw)) : 1,
+      remindAt: type === 'habit' && !raw.parentId && isTimeOfDay(raw.remindAt) ? raw.remindAt : null,
       sortOrder: Number(raw.sortOrder) || 0,
       createdAt: raw.createdAt || null
     };
   }
+  // ---------- reminders (1.4.7) ----------
+  // Sent by the desk hub as phone pushes. Per habit: remindAt "HH:MM" (local time). Evening nudge: settings.nudgeAt
+  // "HH:MM", null = off, unset = DEFAULT_NUDGE. The app only publishes them in the desk summary; the hub sends.
+  const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+  const DEFAULT_NUDGE = '20:00';
+  function isTimeOfDay(v) { return typeof v === 'string' && TIME_RE.test(v); }
+  function nudgeOf(settings) { const v = settings ? settings.nudgeAt : undefined; return v === null ? null : isTimeOfDay(v) ? v : DEFAULT_NUDGE; }
   function stateVersion(d) {
     return Number((d && (d.schemaVersion || (d.settings && d.settings.schemaVersion))) || 1);
   }
@@ -1468,7 +1476,7 @@ var Game = (function () {
   // that holds only the shared preferences: never the API key, and not device-only fields (backup date, first launch).
   // Conflicts: the newest edit wins (ms timestamps); exact ties go to the higher device id. The server uses the same rule.
   const SYNC_STORES = Object.freeze(['categories', 'items', 'completions', 'achievements', 'skills', 'reviews', 'settings']);
-  const SYNCED_SETTINGS = Object.freeze(['dayStartHour', 'defaultCategoryId', 'model', 'aiSkillCheck', 'pages', 'coreValues', 'reviewDismissed', 'plannerSetupDismissed', 'weeklyGoal']);
+  const SYNCED_SETTINGS = Object.freeze(['dayStartHour', 'defaultCategoryId', 'model', 'aiSkillCheck', 'pages', 'coreValues', 'reviewDismissed', 'plannerSetupDismissed', 'weeklyGoal', 'nudgeAt']);
   function syncKey(store, id) { return store + ':' + id; }
   function splitSyncKey(k) {
     const s = String(k), i = s.indexOf(':');
@@ -1493,6 +1501,7 @@ var Game = (function () {
     if (r.reviewDismissed && typeof r.reviewDismissed === 'object' && !Array.isArray(r.reviewDismissed)) out.reviewDismissed = Object.fromEntries(Object.entries(r.reviewDismissed).filter(([, v]) => v === true));
     if (typeof r.plannerSetupDismissed === 'boolean') out.plannerSetupDismissed = r.plannerSetupDismissed;
     if (WEEKLY_GOALS.includes(r.weeklyGoal)) out.weeklyGoal = r.weeklyGoal;
+    if (r.nudgeAt === null || isTimeOfDay(r.nudgeAt)) out.nudgeAt = r.nudgeAt;
     return out;
   }
   // A record from another device, cleaned up for this one. The row's id always wins. → record | null (unusable)
@@ -1645,15 +1654,18 @@ var Game = (function () {
     return { strength, liftStreak: habitStreak(lift, index, todayKey).current, week };
   }
   // Summary payload (v1 + h[].i, gym, acks). Habits scheduled today, in app order, names capped at 60 characters.
-  function deskSummary(state, index, totals, todayKey, nowIso, acks) {
+  // tz (1.4.7): the device's IANA time zone, so the hub sends reminders at local times. rem.eve: evening nudge or null;
+  // h[].r: a habit's reminder time (only when set).
+  function deskSummary(state, index, totals, todayKey, nowIso, acks, tz) {
     const ib = byId(state.items);
     const h = state.items
       .filter(i => i.type === 'habit' && !i.parentId && i.repeat && isScheduledOn(i, todayKey))
       .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0)).slice(0, DESK.HABITS_MAX)
-      .map(i => { const s = doneState(i, ib, index, todayKey); return { i: String(i.id), n: capChars(i.text, DESK.NAME_MAX), d: s.done, c: s.count, t: s.target, s: habitStreak(i, index, todayKey).current }; });
+      .map(i => { const s = doneState(i, ib, index, todayKey); const o = { i: String(i.id), n: capChars(i.text, DESK.NAME_MAX), d: s.done, c: s.count, t: s.target, s: habitStreak(i, index, todayKey).current }; if (isTimeOfDay(i.remindAt)) o.r = i.remindAt; return o; });
     const L = levelFromXp(totals.overall);
     return { v: 1, kind: 'habits', day: todayKey, at: nowIso, lvl: L.level, into: L.into, need: L.needed, xp: totals.overall, h,
-      gym: deskGym(state, index, totals, todayKey), acks: (acks || []).filter(a => DESK_ID_RE.test(String(a))).slice(-DESK.ACKS_MAX) };
+      gym: deskGym(state, index, totals, todayKey), rem: { eve: nudgeOf(state.settings), tz: typeof tz === 'string' && /^[A-Za-z_]+(\/[A-Za-z0-9_+-]+)*$/.test(tz) && tz.length <= 40 ? tz : null },
+      acks: (acks || []).filter(a => DESK_ID_RE.test(String(a))).slice(-DESK.ACKS_MAX) };
   }
   // JSON body under the byte cap: drops habits from the end (never acks, never shortens names). → { body, dropped }
   // Last resort (no habits left): the oldest acks wait for the next publish. → { body, summary (as sent), dropped, bytes }
@@ -1859,7 +1871,7 @@ var Game = (function () {
     detectListDays, normalizeDays, isDayList, listDaysLabel, listCoversDay, dayListInstances, dayState, weekStrip,
     DAY_LIST_PRESETS, dayListPreset,
     // habits
-    duplicateHabitGroups, planMergeHabits, HABIT_SUGGESTIONS, habitSuggestions, HABIT_SORTS, sortHabits, weekRecap, todayProgress, WEEKLY_GOALS, DEFAULT_WEEKLY_GOAL, weeklyGoalOf, weekQuest,
+    duplicateHabitGroups, planMergeHabits, HABIT_SUGGESTIONS, habitSuggestions, HABIT_SORTS, sortHabits, weekRecap, todayProgress, isTimeOfDay, nudgeOf, DEFAULT_NUDGE, WEEKLY_GOALS, DEFAULT_WEEKLY_GOAL, weeklyGoalOf, weekQuest,
     // skills
     inferSkill, resolveSkill, matchByName, normWords, keywordForms,
     // completions

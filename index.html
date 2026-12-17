@@ -588,7 +588,7 @@ body.has-newrem .toast, body.has-newrem .boost { bottom: calc(var(--sab) + 136px
 <script src="game.js"></script>
 <script>
 'use strict';
-const APP_VERSION = '1.4.6';
+const APP_VERSION = '1.4.7';
 // 'stable' for the live app; 'beta' for the side-by-side test copy (own database, name, icon and cache).
 const CHANNEL = 'beta';
 const IS_BETA = CHANNEL === 'beta';
@@ -722,7 +722,7 @@ function addItem(spec) {
     categoryId: parent ? parent.categoryId : noList ? null : (spec.categoryId || defaultCategoryId()),
     tier: spec.tier || Game.DEFAULT_TIER, parentId: parent ? parent.id : null,
     due: spec.due || null, repeat: spec.repeat || (type === 'habit' ? { kind: 'daily' } : null),
-    timesPerDay: spec.timesPerDay || 1,
+    timesPerDay: spec.timesPerDay || 1, remindAt: spec.remindAt || null,
     sortOrder: S.items.reduce((m, i) => Math.max(m, i.sortOrder), 0) + 1, createdAt: nowIso()
   }, initialSkill(spec.text, spec, parent)), tk);
   if (parent) { it.repeat = null; it.timesPerDay = 1; }
@@ -1637,7 +1637,7 @@ function renderHabits() {
 // New Habit: asks how it repeats up front (daily, weekly, or specific days).
 function habitSheet() {
   const tk = todayKey();
-  const d = { text: '', kind: 'daily', weekly: Game.weekdayOf(tk), days: [1, 2, 3, 4, 5], timesPerDay: 1, tier: Game.DEFAULT_TIER, skillId: '', categoryId: '' };
+  const d = { text: '', kind: 'daily', weekly: Game.weekdayOf(tk), days: [1, 2, 3, 4, 5], timesPerDay: 1, tier: Game.DEFAULT_TIER, skillId: '', categoryId: '', remindAt: '' };
   const guess = () => { const g = Game.inferSkill(d.text, S.skills); return g ? skillById(g.skillId) : null; };
   return {
     kind: 'habit-new', draft: d, title: 'New Habit', left: 'Cancel', right: 'Add',
@@ -1657,7 +1657,7 @@ function habitSheet() {
         <div class="grp"><div class="fldc"><div class="seg"><button class="${d.kind === 'daily' ? 'on' : ''}" data-act="h-kind" data-v="daily">Daily</button><button class="${d.kind === 'weekly' ? 'on' : ''}" data-act="h-kind" data-v="weekly">Weekly</button><button class="${d.kind === 'custom' ? 'on' : ''}" data-act="h-kind" data-v="custom">Specific days</button></div>${d.kind === 'daily' ? '' : `<div class="chips">${chips}</div>`}</div>
         <div class="fld"><span class="l">Times per day</span><span class="stepper"><button data-act="h-tpd" data-v="-1" aria-label="Fewer">−</button><span>${d.timesPerDay}</span><button data-act="h-tpd" data-v="1" aria-label="More">+</button></span></div></div>
         <div class="note">${esc(where)}</div>
-        <div class="grp"><div class="fld"><span class="l">Boosts<small class="srcnote" id="h-src">${d.skillId ? 'Your pick' : 'Picked from the name'}</small></span><select id="h-skill" aria-label="Skill">${skOpts}</select></div><div class="fld"><span class="l">List<small class="srcnote">Optional — day lists fill in on their own</small></span><select id="h-cat" aria-label="List">${cats}</select></div></div>
+        <div class="grp"><div class="fld"><span class="l">Boosts<small class="srcnote" id="h-src">${d.skillId ? 'Your pick' : 'Picked from the name'}</small></span><select id="h-skill" aria-label="Skill">${skOpts}</select></div><div class="fld"><span class="l">List<small class="srcnote">Optional — day lists fill in on their own</small></span><select id="h-cat" aria-label="List">${cats}</select></div><div class="fld"><span class="l">Remind me<small class="srcnote">Optional · from your desk hub</small></span><input type="time" id="h-rem" value="${esc(d.remindAt)}" aria-label="Reminder time"></div></div>
         <div class="grp"><div class="fldc"><div style="display:flex;align-items:center"><span class="l" style="flex:1">Difficulty</span><span class="v" style="font-size:14px">${esc(Game.TIER_RUBRIC[d.tier])}</span></div><div class="seg tiers">${tiers}</div></div></div>`;
     },
     mounted(root) {
@@ -1670,6 +1670,7 @@ function habitSheet() {
       t.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); t.blur(); } });
       root.querySelector('#h-skill').addEventListener('change', e => { d.skillId = e.target.value; const src = root.querySelector('#h-src'); if (src) src.textContent = d.skillId ? 'Your pick' : 'Picked from the name'; });
       root.querySelector('#h-cat').addEventListener('change', e => { d.categoryId = e.target.value; });
+      root.querySelector('#h-rem').addEventListener('change', e => { d.remindAt = e.target.value; });
       if (!d.text) setTimeout(() => t.focus(), 50);
     },
     flush() { const t = $('#h-text'); if (t) d.text = t.value; },
@@ -1678,7 +1679,7 @@ function habitSheet() {
       if (!text) { toast('Give the habit a name'); return false; }
       if (d.kind === 'custom' && !d.days.length) { toast('Pick at least one day'); return false; }
       const repeat = d.kind === 'daily' ? { kind: 'daily' } : d.kind === 'weekly' ? { kind: 'weekly', days: [d.weekly] } : { kind: d.days.length === 7 ? 'daily' : 'custom', days: d.days.slice() };
-      const it = addItem({ text, type: 'habit', repeat, timesPerDay: d.timesPerDay, tier: d.tier, categoryId: d.categoryId || null, skillId: d.skillId || null, skillSource: d.skillId ? 'user' : null });
+      const it = addItem({ text, type: 'habit', repeat, timesPerDay: d.timesPerDay, tier: d.tier, categoryId: d.categoryId || null, skillId: d.skillId || null, skillSource: d.skillId ? 'user' : null, remindAt: Game.isTimeOfDay(d.remindAt) ? d.remindAt : null });
       const sk = skillById(it.skillId);
       toast(`Added ${it.text}${sk ? ` · boosts ${sk.icon} ${sk.name}` : ''}`);
       return true;
@@ -2433,6 +2434,7 @@ function itemSheet(id) {
           const days = Game.WEEK_ORDER.map(i => `<button class="${it.repeat.days.includes(i) ? 'on' : ''}" data-act="f-day" data-v="${i}">${Game.dayName(i, true)}</button>`).join('');
           typeBlock += `<div class="fldc"><div style="display:flex;align-items:center"><span class="l" style="flex:1">Repeat</span></div><div class="seg"><button class="${kind === 'daily' ? 'on' : ''}" data-act="f-repeat" data-v="daily">Daily</button><button class="${kind === 'weekly' ? 'on' : ''}" data-act="f-repeat" data-v="weekly">Weekly</button><button class="${kind === 'custom' ? 'on' : ''}" data-act="f-repeat" data-v="custom">Custom</button></div>${kind !== 'daily' ? `<div class="chips">${days}</div>` : ''}</div>`;
           if (!kids.length) typeBlock += `<div class="fld"><span class="l">Times per day</span><span class="stepper"><button data-act="f-tpd" data-v="-1">−</button><span>${it.timesPerDay}</span><button data-act="f-tpd" data-v="1">+</button></span></div>`;
+          typeBlock += `<div class="fld"><span class="l">Remind me<small class="srcnote">${Desk.on() ? 'Phone push from your desk hub, if not done yet' : 'Needs the desk hub link (Settings)'}</small></span><input type="time" id="f-rem" value="${esc(it.remindAt || '')}" aria-label="Reminder time">${it.remindAt ? '<button class="action" data-act="f-rem-clear">Clear</button>' : ''}</div>`;
         }
         typeBlock += `<div class="fld"><span class="l">List${it.type === 'habit' ? '<small class="srcnote">Day lists show it on its days either way</small>' : ''}</span><select id="f-cat">${cats}</select></div></div>`;
       } else {
@@ -2461,6 +2463,7 @@ function itemSheet(id) {
       const sub = root.querySelector('#f-newsub');
       if (sub) sub.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); const v = sub.value.trim(); if (!v) return; addItem({ text: v, parentId: id }); Sheet.rerender(); const n = root.querySelector('#f-newsub'); if (n) n.focus(); } });
       const due = root.querySelector('#f-due'); if (due) due.addEventListener('change', () => { updateItem(id, { due: due.value || null }); Sheet.rerender(); });
+      const rem = root.querySelector('#f-rem'); if (rem) rem.addEventListener('change', () => { updateItem(id, { remindAt: Game.isTimeOfDay(rem.value) ? rem.value : null }); Sheet.rerender(); });
       const cat = root.querySelector('#f-cat'); if (cat) cat.addEventListener('change', () => { updateItem(id, { categoryId: cat.value || null }); Sheet.rerender(); refreshListBody(); });
       const skSel = root.querySelector('#f-skill'); if (skSel) skSel.addEventListener('change', () => { flushSheetInputs(); setItemSkill(id, skSel.value || null); Sheet.rerender(); refreshListBody(); });
       const t = root.querySelector('#f-text'); if (t) t.addEventListener('change', () => { if (t.value.trim()) { updateItem(id, { text: t.value.trim() }); if (this.seen) this.seen.text = t.value.trim(); } });
@@ -3178,7 +3181,7 @@ const Sync = {
   },
   afterRemote(touched) {
     recompute();
-    if (touched && [...touched].some(k => k.startsWith('completions:') || k.startsWith('items:'))) Desk.queue(); // synced check-offs reach the desk too
+    if (touched && [...touched].some(k => k.startsWith('completions:') || k.startsWith('items:') || k.startsWith('settings:'))) Desk.queue(); // synced check-offs reach the desk too
     if (!booted || !S.settings.onboarded) return;
     const top = Sheet.top();
     if (!top) { softRender(); return; }
@@ -3433,7 +3436,7 @@ var Desk = {
     if (r.ok) { try { json = await r.json(); } catch (e) { json = null; } }
     return { ok: r.ok, status: r.status, json };
   },
-  summary() { return Game.deskSummary(gameState(), IDX, TOTALS, todayKey(), new Date().toISOString(), this.st.acks); },
+  summary() { let tz = null; try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || null; } catch (e) { /* no Intl */ } return Game.deskSummary(gameState(), IDX, TOTALS, todayKey(), new Date().toISOString(), this.st.acks, tz); },
   // Publish if what the desk would show changed, or acks are waiting. Runs after pending saves (persist) finish.
   async send(opts) {
     if (!this.on()) return false;
@@ -3545,6 +3548,13 @@ function applyDeskCommand(cmd, tk) {
   removeCompletions(plan.removeCompletionIds);
   return { result: 'unchecked', note: `Desk: unchecked ${it.text}` };
 }
+function nudgeOptions() {
+  const cur = Game.nudgeOf(S.settings);
+  const times = []; for (let m = 17 * 60; m <= 21 * 60 + 30; m += 30) times.push(String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'));
+  if (cur && !times.includes(cur)) times.push(cur);
+  const label = t => { const [h, m] = t.split(':').map(Number); return `${h % 12 || 12}${m ? ':' + String(m).padStart(2, '0') : ''} ${h < 12 ? 'AM' : 'PM'}`; };
+  return `<option value="off" ${cur === null ? 'selected' : ''}>Off</option>` + times.map(t => `<option value="${t}" ${t === cur ? 'selected' : ''}>${label(t)}</option>`).join('');
+}
 function deskSettingsHTML() {
   const on = Desk.on(), has = !!Desk.cfg;
   return `<div class="group-h">Linked apps</div>
@@ -3554,8 +3564,9 @@ function deskSettingsHTML() {
       <button class="fld tap" data-act="hub-save" style="width:100%;text-align:left"><span class="l action">Save link</span><span class="v" id="hubstatus">${esc(Desk.statusText())}</span></button>
       ${on ? `<button class="fld tap" data-act="hub-send" style="width:100%;text-align:left"><span class="l action">Send to desk now</span></button>` : ''}
       ${has ? `<button class="fld tap" data-act="hub-unlink" style="width:100%;text-align:left"><span class="l danger">Unlink desk</span></button>` : ''}
+      <div class="fld"><span class="l">Evening nudge<small class="srcnote">Only if something's still open</small></span><select data-set="nudgeAt" aria-label="Evening nudge">${nudgeOptions()}</select></div>
     </div>
-    <div class="note">Desk hub: sends today’s habits, your level and Lift streak, picks up check-offs you tap on the desk, and credits Lift for CBE sessions. The URL and key stay on this device only: never synced, exported or shown. Leave both blank to keep it off.</div>`;
+    <div class="note">Reminders come from the desk hub as phone pushes: the evening nudge lists what’s left today, and a habit with a “Remind me” time gets its own push if it isn’t done by then. No pushes from 10 PM to 6 AM. Desk hub: sends today’s habits, your level and Lift streak, picks up check-offs you tap on the desk, and credits Lift for CBE sessions. The URL and key stay on this device only: never synced, exported or shown. Leave both blank to keep it off.</div>`;
 }
 async function saveDeskLink() {
   const u = $('#hub-url'), k = $('#hub-key');
@@ -3932,6 +3943,7 @@ document.addEventListener('click', e => {
     case 'planner-setup-dismiss': saveSettings({ plannerSetupDismissed: true }); render(); break;
     case 'day-lists': createDayLists(t.dataset.kind); break;
     case 'day-lists-menu': dayListsMenu(); break;
+    case 'f-rem-clear': { const sh = Sheet.top(); if (sh && sh.id) { updateItem(sh.id, { remindAt: null }); Sheet.rerender(); } break; }
     // habits
     case 'habit-new': Sheet.push(habitSheet()); break;
     case 'habit-sort': if (Game.HABIT_SORTS.includes(t.dataset.v)) { saveSettings({ habitSort: t.dataset.v }); render(); } break; // this device only (not in SYNCED_SETTINGS)
@@ -4028,6 +4040,7 @@ document.addEventListener('change', e => {
     else if (k === 'defaultCategoryId') saveSettings({ defaultCategoryId: el.value });
     else if (k === 'modelPreset') { if (el.value === '__custom') { saveSettings({ model: '' }); render(); } else saveSettings({ model: el.value }); }
     else if (k === 'weeklyGoal') { saveSettings({ weeklyGoal: +el.value }); }
+    else if (k === 'nudgeAt') { saveSettings({ nudgeAt: el.value === 'off' ? null : (Game.isTimeOfDay(el.value) ? el.value : Game.DEFAULT_NUDGE) }); if (Desk.on()) Desk.queue(); }
     else if (k === 'celeSound') { saveSettings({ celeSound: el.checked }); if (el.checked) Cele.play('level'); } // this device only (not in SYNCED_SETTINGS)
     else if (k === 'celeBuzz') { saveSettings({ celeBuzz: el.checked }); if (el.checked) Cele.buzz([14, 50, 14]); } // this device only
     else if (k === 'aiSkillCheck') { saveSettings({ aiSkillCheck: el.checked }); if (el.checked) SkillAI.schedule(500); const st = $('#skillstatus'); if (st) st.textContent = skillStatusText(); }
