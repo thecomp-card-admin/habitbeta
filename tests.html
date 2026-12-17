@@ -1331,6 +1331,8 @@ test('hub address: https only, trailing slash kept, blank means off', () => {
   assert.equal(G.deskNormalizeUrl('http://127.0.0.1:8766/t/').url, 'http://127.0.0.1:8766/t/', 'a test hub on this computer');
   assert.equal(G.deskNormalizeUrl('not a url').ok, false);
   assert.equal(G.deskNormalizeUrl('https://hub.example.test/a/?x=1').ok, false);
+});
+
 group('Habits page order');
 test('sortHabits: custom, A–Z, streak, to do today', () => {
   const tk = '2026-12-17'; // Thursday
@@ -1343,6 +1345,8 @@ test('sortHabits: custom, A–Z, streak, to do today', () => {
   assert.deepEqual(G.sortHabits(hs, 'due', ctx).map(h => h.id), ['d', 'b', 'a', 'c'], 'd to do; b, a done; c not today');
   assert.deepEqual(G.sortHabits(hs, 'bogus', ctx).map(h => h.id), ['c', 'b', 'a', 'd']);
   assert.equal(hs[0].id, 'b', 'input not mutated');
+});
+
 group('Ranks');
 test('rankFor: ladder boundaries and next rank', () => {
   assert.equal(G.rankFor(1).title, 'Rookie'); assert.equal(G.rankFor(4).title, 'Rookie'); assert.equal(G.rankFor(5).title, 'Regular');
@@ -1356,6 +1360,8 @@ test('rankUp: only when a rank boundary is crossed; a big jump reports the highe
 test('ranks rise with level and every rank is reachable', () => {
   for (let i = 1; i < G.RANKS.length; i++) assert.ok(G.RANKS[i].level > G.RANKS[i - 1].level);
   assert.ok(G.levelFromXp(G.xpToReachLevel(100)).level === 100, 'GOAT is a real level');
+});
+
 group('Weekly recap');
 test('weekRecap: check-ins, percent, XP, perfect days and best habit for a Monday–Sunday week', () => {
   const ws = '2026-12-07';

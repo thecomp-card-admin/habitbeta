@@ -1664,6 +1664,8 @@ var Game = (function () {
     let href = u.origin + u.pathname;
     if (!href.endsWith('/')) href += '/';
     return { ok: true, url: href };
+  }
+
   // ---------- habits page order (1.3.2) ----------
   // How the Habits page lists habits: 'custom' (your order), 'due' (still to do today first), 'az', 'streak'.
   const HABIT_SORTS = Object.freeze(['custom', 'due', 'az', 'streak']);
@@ -1682,6 +1684,8 @@ var Game = (function () {
       return list.sort((a, b) => rank(a) - rank(b) || byOrder(a, b));
     }
     return list;
+  }
+
   // ---------- ranks (1.3.4) ----------
   // A title for the overall level, sports-career style. Display only: nothing is stored, so old data just gets a rank.
   const RANKS = Object.freeze([
@@ -1701,6 +1705,8 @@ var Game = (function () {
   function rankUp(fromLevel, toLevel) {
     const a = rankFor(fromLevel), b = rankFor(toLevel);
     return b.level > a.level ? b : null;
+  }
+
   // ---------- weekly recap (1.3.6) ----------
   // How a finished week went (Monday → Sunday starting at weekStart). A habit counts from the day it was made.
   // → { weekStart, slots, hits, pct, xp, perfectDays, scheduledDays, best: { itemId, text, hits, slots } | null, habits }
@@ -1756,8 +1762,7 @@ var Game = (function () {
     detectListDays, normalizeDays, isDayList, listDaysLabel, listCoversDay, dayListInstances, dayState, weekStrip,
     DAY_LIST_PRESETS, dayListPreset,
     // habits
-    duplicateHabitGroups, planMergeHabits, HABIT_SUGGESTIONS, habitSuggestions, HABIT_SORTS, sortHabits,
-    duplicateHabitGroups, planMergeHabits, HABIT_SUGGESTIONS, habitSuggestions, weekRecap,
+    duplicateHabitGroups, planMergeHabits, HABIT_SUGGESTIONS, habitSuggestions, HABIT_SORTS, sortHabits, weekRecap,
     // skills
     inferSkill, resolveSkill, matchByName, normWords, keywordForms,
     // completions

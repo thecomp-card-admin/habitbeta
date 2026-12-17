@@ -8,6 +8,10 @@
  */
 const CACHE_PREFIX = 'habits-beta-v';
 const CACHE_VERSION = CACHE_PREFIX + '1.4.0';
+// CORE must all load or the update waits; EXTRA (icons) is cached when it can be, so a missing icon never
+// stops the worker installing (1.3.0 shipped without icons/, and the whole offline cache failed with it).
+const CORE = ['./', './index.html', './game.js', './config.js', './manifest.webmanifest'];
+const EXTRA = ['./icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-512-maskable.png'];
 const NETWORK_FIRST = new Set(['./', './index.html', './game.js', './config.js']);
 
 self.addEventListener('install', event => {
