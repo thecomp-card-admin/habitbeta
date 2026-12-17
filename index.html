@@ -522,7 +522,7 @@ body.has-newrem .toast, body.has-newrem .boost { bottom: calc(var(--sab) + 136px
 <script src="game.js"></script>
 <script>
 'use strict';
-const APP_VERSION = '1.4.1';
+const APP_VERSION = '1.4.2';
 // 'stable' for the live app; 'beta' for the side-by-side test copy (own database, name, icon and cache).
 const CHANNEL = 'beta';
 const IS_BETA = CHANNEL === 'beta';
@@ -762,11 +762,6 @@ function completeItem(id, day, opts) {
     floatXp(rect, plan.completions.reduce((s, c) => s + c.xp, 0));
     Boost.show(gainsBySkill(plan.completions), before, TOTALS, plan.late ? `Logged for ${Game.dayName(Game.weekdayOf(plan.dayKey))}` : null);
   }
-  for (const ev of Game.diffLevels(before, TOTALS)) if (ev.scope === 'overall') FB.push(ev);
-  for (const c of plan.completions) { sticky.add(c.itemId); justDone.add(c.itemId + '|' + c.dayKey); }
-  const rect = anchor && anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : null;
-  floatXp(rect, plan.completions.reduce((s, c) => s + c.xp, 0));
-  Boost.show(gainsBySkill(plan.completions), before, TOTALS, plan.late ? `Logged for ${Game.dayName(Game.weekdayOf(plan.dayKey))}` : null);
   for (const ev of Game.diffLevels(before, TOTALS)) if (ev.scope === 'overall') FB.push(Object.assign(ev, { from: Game.levelFromXp(before.overall).level }));
   runAchievementChecks();
   render();
