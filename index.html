@@ -363,6 +363,7 @@ a { color: var(--tint); text-decoration: none; }
 .newrem .plus svg { width: 16px; height: 16px; stroke-width: 2.6; }
 /* planner tiles (Reminders widgets) */
 .wkline { color: var(--text2); font-size: 15px; margin: -6px 0 14px; }
+.seg.hsort { margin: -4px 0 14px; }
 .ptiles { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .ptile { background: var(--card); border-radius: 20px; padding: 12px 12px 10px 14px; min-height: 158px; display: flex; flex-direction: column; position: relative; min-width: 0; --lc: var(--tint); }
 .ptile.today { box-shadow: inset 0 0 0 2px var(--lc); }
@@ -1354,13 +1355,17 @@ function habitCardHTML(it, tk, ib) {
 }
 function renderHabits() {
   const tk = todayKey(), ib = Game.byId(S.items);
-  const habits = S.items.filter(i => i.type === 'habit' && !i.parentId).sort((a, b) => a.sortOrder - b.sortOrder);
+  const sortMode = Game.HABIT_SORTS.includes(S.settings.habitSort) ? S.settings.habitSort : 'custom';
+  const habits = Game.sortHabits(S.items.filter(i => i.type === 'habit' && !i.parentId), sortMode, { index: IDX, todayKey: tk, itemsById: ib });
   const dueToday = habits.filter(h => Game.isScheduledOn(h, tk) && !Game.isDone(h, ib, IDX, tk)).length;
+  const SORT_LABEL = { custom: 'My order', due: 'To do', az: 'A–Z', streak: 'Streak' };
+  const sortBar = habits.length > 1 ? `<div class="seg hsort" role="group" aria-label="Sort habits">${Game.HABIT_SORTS.map(m => `<button class="${m === sortMode ? 'on' : ''}" data-act="habit-sort" data-v="${m}" aria-pressed="${m === sortMode}">${SORT_LABEL[m]}</button>`).join('')}</div>` : '';
   app.innerHTML = `<div class="screen">
     <div class="nav"><button class="navbtn" data-act="habit-suggest" aria-label="Suggested habits">${ICONS.sparkle}</button><div class="spacer"></div><button class="navbtn" data-act="habit-new" aria-label="New habit">${ICONS.plus}</button></div>
     <div class="content tabbed">
       <div class="title-lg"><span>Habits</span><span class="count">${dueToday}</span></div>
       <div class="wkline">${habits.length ? `${dueToday ? `${dueToday} left today` : 'All done for today'} · this week ${esc(weekRangeLabel(tk))}` : 'Habits repeat on the days you choose and fill your day lists.'}</div>
+      ${sortBar}
       ${duplicateCardsHTML()}
       ${habits.map(h => habitCardHTML(h, tk, ib)).join('')}
       ${habits.length ? `<div class="note" style="margin:6px 0 0;padding:0 4px">Tap an earlier day this week to log it late. It counts for that day’s streak.</div>` : `<div class="infocard"><div class="h">What daily habits make you better?</div><p>Pick a few suggestions or make your own. Daily habits show up in every day list on the Planner.</p><div class="acts"><button class="primary" data-act="habit-suggest">Pick habits</button><button data-act="habit-new">New Habit</button></div></div>`}
@@ -3632,6 +3637,7 @@ document.addEventListener('click', e => {
     case 'day-lists': createDayLists(t.dataset.kind); break;
     // habits
     case 'habit-new': Sheet.push(habitSheet()); break;
+    case 'habit-sort': if (Game.HABIT_SORTS.includes(t.dataset.v)) { saveSettings({ habitSort: t.dataset.v }); render(); } break; // this device only (not in SYNCED_SETTINGS)
     case 'habit-suggest': Sheet.push(suggestSheet()); break;
     case 'merge-habits': mergePrompt(t.dataset.key); break;
     case 'h-kind': { const s = Sheet.top(); s.flush(); s.draft.kind = t.dataset.v; Sheet.rerender(); break; }
