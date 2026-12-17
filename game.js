@@ -1554,6 +1554,26 @@ var Game = (function () {
     return v;
   }
 
+  // ---------- habits page order (1.3.2) ----------
+  // How the Habits page lists habits: 'custom' (your order), 'due' (still to do today first), 'az', 'streak'.
+  const HABIT_SORTS = Object.freeze(['custom', 'due', 'az', 'streak']);
+  function sortHabits(habits, mode, ctx) {
+    const byOrder = (a, b) => (a.sortOrder || 0) - (b.sortOrder || 0);
+    const list = (habits || []).slice().sort(byOrder);
+    if (mode === 'az') return list.sort((a, b) => String(a.text || '').localeCompare(String(b.text || ''), undefined, { sensitivity: 'base', numeric: true }) || byOrder(a, b));
+    if (!ctx || !ctx.index || !ctx.todayKey) return list;
+    if (mode === 'streak') {
+      const st = new Map(list.map(h => [h.id, streak(h, ctx.index, ctx.todayKey)]));
+      return list.sort((a, b) => st.get(b.id).current - st.get(a.id).current || st.get(b.id).best - st.get(a.id).best || byOrder(a, b));
+    }
+    if (mode === 'due') {
+      const ib = ctx.itemsById || byId(habits);
+      const rank = h => !isScheduledOn(h, ctx.todayKey) ? 2 : isDone(h, ib, ctx.index, ctx.todayKey) ? 1 : 0;
+      return list.sort((a, b) => rank(a) - rank(b) || byOrder(a, b));
+    }
+    return list;
+  }
+
   return {
     // config
     XP_BY_TIER, DEFAULT_TIER, LEVEL_BASE, LEVEL_EXP, TIER_LADDER, DAY_START_HOUR, TIER_RUBRIC, SCHEMA_VERSION, APP_ID,
@@ -1572,7 +1592,7 @@ var Game = (function () {
     detectListDays, normalizeDays, isDayList, listDaysLabel, listCoversDay, dayListInstances, dayState, weekStrip,
     DAY_LIST_PRESETS, dayListPreset,
     // habits
-    duplicateHabitGroups, planMergeHabits, HABIT_SUGGESTIONS, habitSuggestions,
+    duplicateHabitGroups, planMergeHabits, HABIT_SUGGESTIONS, habitSuggestions, HABIT_SORTS, sortHabits,
     // skills
     inferSkill, resolveSkill, matchByName, normWords, keywordForms,
     // completions

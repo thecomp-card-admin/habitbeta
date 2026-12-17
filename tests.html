@@ -1107,6 +1107,20 @@ test('the per-record normalizers match what loading a whole backup does', () => 
   assert.deepEqual(ach, JSON.parse(JSON.stringify(s.achievements)));
 });
 
+group('Habits page order');
+test('sortHabits: custom, A–Z, streak, to do today', () => {
+  const tk = '2026-12-17'; // Thursday
+  const hs = [habit('b', ALL, { text: 'banana', sortOrder: 1 }), habit('a', ALL, { text: 'Apple', sortOrder: 2 }), habit('c', [1], { text: 'cherry 10', sortOrder: 0 }), habit('d', ALL, { text: 'cherry 9', sortOrder: 3 })];
+  const cs = [comp('a', '2026-12-15'), comp('a', '2026-12-16'), comp('a', tk), comp('b', tk), comp('d', '2026-12-16')];
+  const ctx = { index: G.indexCompletions(cs), todayKey: tk };
+  assert.deepEqual(G.sortHabits(hs, 'custom', ctx).map(h => h.id), ['c', 'b', 'a', 'd']);
+  assert.deepEqual(G.sortHabits(hs, 'az', ctx).map(h => h.id), ['a', 'b', 'd', 'c'], 'case-insensitive, numbers in order');
+  assert.deepEqual(G.sortHabits(hs, 'streak', ctx).map(h => h.id), ['a', 'b', 'd', 'c'], 'a 3, b 1, d 1 (best 1, later order), c 0');
+  assert.deepEqual(G.sortHabits(hs, 'due', ctx).map(h => h.id), ['d', 'b', 'a', 'c'], 'd to do; b, a done; c not today');
+  assert.deepEqual(G.sortHabits(hs, 'bogus', ctx).map(h => h.id), ['c', 'b', 'a', 'd']);
+  assert.equal(hs[0].id, 'b', 'input not mutated');
+});
+
 run();
 </script>
 </body>

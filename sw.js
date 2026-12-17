@@ -7,7 +7,7 @@
  * github.io origin, so each worker only ever deletes its own old caches.
  */
 const CACHE_PREFIX = 'habits-beta-v';
-const CACHE_VERSION = CACHE_PREFIX + '1.3.0';
+const CACHE_VERSION = CACHE_PREFIX + '1.3.2';
 const PRECACHE = ['./', './index.html', './game.js', './config.js', './manifest.webmanifest',
   './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-512-maskable.png'];
 const NETWORK_FIRST = new Set(['./', './index.html', './game.js', './config.js']);
