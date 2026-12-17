@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 100 100">
+<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFA41F"/><stop offset="1" stop-color="#F07800"/></linearGradient></defs>
+<rect width="100" height="100" fill="url(#g)"/>
+<g transform="translate(44 44) scale(2.4166666666666665) translate(-12 -12)" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+<path d="M19.5 9.5A8 8 0 0 0 5.3 7.2M4.5 14.5a8 8 0 0 0 14.2 2.3"/><path d="M5 3.5v4h4M19 20.5v-4h-4"/><path d="M9.2 12.2l2 2 3.8-4"/></g>
+<circle cx="76.0" cy="76.0" r="15.0" fill="#fff"/>
+<text x="76.0" y="81.7" text-anchor="middle" font-family="DejaVu Sans" font-weight="bold" font-size="17.25" fill="#F07800">β</text>
+</svg>

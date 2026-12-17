@@ -8,12 +8,12 @@
  */
 const CACHE_PREFIX = 'habits-beta-v';
 const CACHE_VERSION = CACHE_PREFIX + '1.4.0';
-const PRECACHE = ['./', './index.html', './game.js', './config.js', './manifest.webmanifest',
-  './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-512-maskable.png'];
 const NETWORK_FIRST = new Set(['./', './index.html', './game.js', './config.js']);
 
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE_VERSION).then(cache => cache.addAll(PRECACHE)).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(CACHE_VERSION)
+    .then(cache => cache.addAll(CORE).then(() => Promise.all(EXTRA.map(u => cache.add(u).catch(() => null)))))
+    .then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', event => {
