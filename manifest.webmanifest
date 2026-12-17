@@ -1,6 +1,6 @@
 {
-  "name": "Habit Tracker β",
-  "short_name": "Habits β",
+  "name": "Reps β",
+  "short_name": "Reps β",
   "description": "Tasks and habits, Reminders-style, with XP, levels and achievements.",
   "start_url": "./index.html",
   "scope": "./",
