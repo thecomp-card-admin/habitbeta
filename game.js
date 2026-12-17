@@ -57,7 +57,8 @@ var Game = (function () {
   function xpForLevel(level) { return Math.round(LEVEL_BASE * Math.pow(level, LEVEL_EXP)); }
   function levelFromXp(totalXp) {
     let level = 1;
-    let xp = Math.max(0, Math.floor(Number(totalXp) || 0));
+    const n = Number(totalXp);
+    let xp = Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0; // Infinity would loop forever
     for (;;) {
       const needed = xpForLevel(level);
       if (xp < needed) return { level, into: xp, needed, fraction: xp / needed };
