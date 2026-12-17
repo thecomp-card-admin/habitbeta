@@ -1,7 +1,7 @@
 {
   "name": "Reps β",
   "short_name": "Reps β",
-  "description": "Tasks and habits, Reminders-style, with XP, levels and achievements.",
+  "description": "Every rep counts. Tasks and habits, Reminders-simple, with XP, levels and ranks.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",

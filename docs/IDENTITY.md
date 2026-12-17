@@ -1,19 +1,21 @@
-# Identity note (proposal, 2026-12-17)
+# Identity note (2026-12-17)
 
-Status: proposal for VP. Only the rank ladder is built (branch `feat/ranks`). The name, icon and palette below change nothing until VP picks.
+Status: **decided** by VP. Name Reps (1.4.0), ranks (1.4.0), mark + indigo accent (feat/brand, 1.4.1).
 
 ## Name
-- **Proposed: Reps.** Short enough for a home-screen label, says "small things done again and again", and ties the app to the gym side (CBE, Lift credit, Strength) without being a gym app. Tagline: "Every rep counts."
+- **Proposed: Reps.** Short enough for a home-screen label, says "small things done again and again", and ties the app to the gym side (CBE, Lift credit, Strength) without being a gym app. Tagline: "Every rep counts." (on the welcome screen and in the manifest)
 - Runner-up: **Questline** (tasks are quests, habits are daily quests). Stronger RPG feel, weaker on a home screen (truncates on some phones).
 - Keep "Habits" if VP prefers plain. Renaming touches the manifest, `<title>`, the apple title and backup file names, so it ships as its own branch after a yes.
 
-## Mark
-- Today's mark: the in-app Habits glyph (loop + check), white on orange, beta badge (branch `fix/pwa-offline`, which also fixes the missing icons).
-- With a new name: keep the loop + check (it already reads as "repeat and finish"); stable build on a deep indigo field so beta (orange) and stable never look alike on one phone.
+## Mark (built, feat/brand)
+- One loop with an arrowhead (a rep) around a check (done), white, round caps, stroke 2.3 on a 24 grid. Source: `ICONS.reps` in index.html and `tools/make_icons.py`.
+- Home-screen icon: stable on an indigo gradient `#6F6DF0 → #4644C4`; beta on orange `#FFA41F → #F07800` with a white β badge. Build either with `python3 tools/make_icons.py icons beta|stable`.
+- The welcome and install screens show the same tile, in the channel's color.
 
 ## Palette
-- Keep the iOS system colors the app already uses for lists and skills (users pick them; they work in light and dark).
-- Brand accents only: indigo `#5856D6` (stable app, level bar), orange `#FF9500` (beta, streak fire), gold gradient `#FFD60A → #FF9F0A` (level-up), purple-to-orange `#BF5AF2 → #FF9F0A` (new rank). No new background colors: the Reminders look stays.
+- Keep the iOS system colors for lists and skills (users pick them; they work in light and dark).
+- **Accent = Reps indigo** (VP, 17 Dec): buttons, links, tab bar, level bars. Light `--tint` `#5856D6` (5.1:1 on the gray background). Dark: text `--tint` `#7D7AFF` (4.9:1 on cards), filled buttons `--tint-fill` `#5E5CE6` (white text 5.1:1).
+- Other accents: orange (beta icon, streak fire), ice blue (streak freezes), gold `#FFD60A → #FF9F0A` (level-up), purple-to-orange `#BF5AF2 → #FF9F0A` (new rank). No new background colors: the Reminders look stays.
 
 ## Voice
 - Coach in the dugout, not a hype man. Short, plain, specific: "Logged for Monday." "3 left today." "Grinder at level 10."
