@@ -1343,6 +1343,19 @@ test('sortHabits: custom, A–Z, streak, to do today', () => {
   assert.deepEqual(G.sortHabits(hs, 'due', ctx).map(h => h.id), ['d', 'b', 'a', 'c'], 'd to do; b, a done; c not today');
   assert.deepEqual(G.sortHabits(hs, 'bogus', ctx).map(h => h.id), ['c', 'b', 'a', 'd']);
   assert.equal(hs[0].id, 'b', 'input not mutated');
+group('Ranks');
+test('rankFor: ladder boundaries and next rank', () => {
+  assert.equal(G.rankFor(1).title, 'Rookie'); assert.equal(G.rankFor(4).title, 'Rookie'); assert.equal(G.rankFor(5).title, 'Regular');
+  assert.equal(G.rankFor(19).title, 'Pro'); assert.equal(G.rankFor(20).title, 'All-Star'); assert.equal(G.rankFor(250).title, 'GOAT');
+  assert.deepEqual([G.rankFor(7).next.title, G.rankFor(7).next.level], ['Grinder', 10]);
+  assert.equal(G.rankFor(100).next, null); assert.equal(G.rankFor(0).title, 'Rookie'); assert.equal(G.rankFor('x').title, 'Rookie');
+});
+test('rankUp: only when a rank boundary is crossed; a big jump reports the highest', () => {
+  assert.equal(G.rankUp(4, 5).title, 'Regular'); assert.equal(G.rankUp(5, 6), null); assert.equal(G.rankUp(3, 16).title, 'Pro');
+});
+test('ranks rise with level and every rank is reachable', () => {
+  for (let i = 1; i < G.RANKS.length; i++) assert.ok(G.RANKS[i].level > G.RANKS[i - 1].level);
+  assert.ok(G.levelFromXp(G.xpToReachLevel(100)).level === 100, 'GOAT is a real level');
 });
 
 run();
