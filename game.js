@@ -1741,6 +1741,34 @@ var Game = (function () {
     return b.level > a.level ? b : null;
   }
 
+  // ---------- today's progress (1.4.4) ----------
+  // What "today" asks of you: habits scheduled today, plus tasks due today or earlier (or undated in today's day
+  // list) that are open, plus tasks checked off today. Each counts once (a count habit is done at its target).
+  // → { done, total, open: [item] } with open habits first (in habit order), then tasks (due first, then list order).
+  function todayProgress(state, todayKey) {
+    const items = state.items || [], cats = byId(state.categories || []);
+    const ib = byId(items), index = indexCompletions(state.completions || []);
+    let done = 0, total = 0;
+    const openHabits = [], openTasks = [];
+    for (const it of items) {
+      if (it.parentId) continue;
+      if (it.type === 'habit') {
+        if (!isScheduledOn(it, todayKey)) continue;
+        total++;
+        if (doneState(it, ib, index, todayKey).done) done++; else openHabits.push(it);
+        continue;
+      }
+      const cs = completionsFor(index, it.id);
+      if (cs.length) { if (cs.some(c => c.dayKey === todayKey)) { total++; done++; } continue; }
+      const inToday = it.due ? it.due <= todayKey : listCoversDay(cats.get(it.categoryId), todayKey);
+      if (inToday) { total++; openTasks.push(it); }
+    }
+    const ord = (a, b) => (a.sortOrder || 0) - (b.sortOrder || 0);
+    openHabits.sort(ord);
+    openTasks.sort((a, b) => String(a.due || '9999').localeCompare(String(b.due || '9999')) || ord(a, b));
+    return { done, total, open: openHabits.concat(openTasks) };
+  }
+
   // ---------- weekly recap (1.3.6) ----------
   // How a finished week went (Monday → Sunday starting at weekStart). A habit counts from the day it was made.
   // → { weekStart, slots, hits, pct, xp, perfectDays, scheduledDays, best: { itemId, text, hits, slots } | null, habits }
@@ -1796,7 +1824,7 @@ var Game = (function () {
     detectListDays, normalizeDays, isDayList, listDaysLabel, listCoversDay, dayListInstances, dayState, weekStrip,
     DAY_LIST_PRESETS, dayListPreset,
     // habits
-    duplicateHabitGroups, planMergeHabits, HABIT_SUGGESTIONS, habitSuggestions, HABIT_SORTS, sortHabits, weekRecap,
+    duplicateHabitGroups, planMergeHabits, HABIT_SUGGESTIONS, habitSuggestions, HABIT_SORTS, sortHabits, weekRecap, todayProgress,
     // skills
     inferSkill, resolveSkill, matchByName, normWords, keywordForms,
     // completions

@@ -97,6 +97,26 @@ a { color: var(--tint); text-decoration: none; }
 .addlist button { color: var(--tint); font-weight: 600; padding: 12px 4px; min-height: 44px; display: inline-flex; align-items: center; gap: 6px; }
 .addlist svg { width: 22px; height: 22px; }
 
+/* today card (1.4.4) */
+.todaycard { background: var(--card); border-radius: 20px; padding: 14px 14px 8px 16px; margin-bottom: 14px; }
+.td-top { display: flex; align-items: center; gap: 14px; }
+.td-ring { width: 64px; height: 64px; flex: none; position: relative; }
+.td-ring svg { width: 64px; height: 64px; transform: rotate(-90deg); }
+.td-ring circle { fill: none; stroke-width: 7; }
+.td-ring .trk { stroke: var(--fill2); }
+.td-ring .val { stroke: var(--tint-fill); stroke-linecap: round; transition: stroke-dashoffset .6s cubic-bezier(.2,.8,.2,1); }
+.td-ring.full .val { stroke: var(--c-green); }
+.td-ring b { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 15px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.td-h { font-size: 20px; font-weight: 700; }
+.td-sub { color: var(--text2); font-size: 15px; margin-top: 2px; }
+.td-rows { margin-top: 8px; }
+.td-row { display: flex; align-items: center; gap: 10px; min-height: 44px; position: relative; }
+.td-row + .td-row::before { content: ''; position: absolute; left: 34px; right: 0; top: 0; height: .5px; background: var(--sep); }
+.td-row .checkwrap { margin: 0 -10px 0 -11px; }
+.td-row .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: inherit; }
+.td-row small { color: var(--text2); font-size: 13px; margin-left: 4px; }
+.td-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; border-top: .5px solid var(--sep); margin-top: 4px; }
+.td-foot a, .td-foot button { color: var(--tint); font-weight: 600; font-size: 15px; min-height: 44px; display: inline-flex; align-items: center; }
 /* banner (backup nudge) */
 .nudge { margin-top: 14px; background: var(--card); border-radius: var(--radius); padding: 12px 14px; display: flex; gap: 12px; align-items: center; }
 .nudge .t { flex: 1; font-size: 15px; }
@@ -274,6 +294,28 @@ a { color: var(--tint); text-decoration: none; }
 .ovr-k { color: var(--text2); font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .4px; }
 .ovr-lv { font-size: 30px; font-weight: 800; letter-spacing: -.3px; line-height: 1.15; }
 .ovr-next { color: var(--text2); font-size: 13px; margin-top: 2px; }
+/* celebrations (1.4.4): chips at the top, moments in the middle */
+.banner.chip { top: calc(var(--sat) + 6px); padding: 8px 14px 8px 8px; border-radius: 26px; gap: 10px; left: 50%; right: auto; transform: translateX(-50%); width: max-content; max-width: calc(100% - 32px); animation: chipIn .35s cubic-bezier(.2,1.2,.4,1); cursor: pointer; }
+.banner.chip.out { animation: chipOut .25s forwards; }
+.banner.chip .ic { width: 34px; height: 34px; font-size: 18px; border-radius: 17px; animation: none; }
+.banner.chip .k { font-size: 11px; }
+.banner.chip .v { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.banner.quest .ic { background: linear-gradient(135deg, #34c759, #30b0c7); }
+@keyframes chipIn { from { opacity: 0; transform: translate(-50%, -24px) scale(.9); } to { opacity: 1; transform: translate(-50%, 0) scale(1); } }
+@keyframes chipOut { to { opacity: 0; transform: translate(-50%, -16px) scale(.95); } }
+.moment { position: fixed; inset: 0; z-index: 70; background: rgba(0,0,0,.42); display: flex; align-items: center; justify-content: center; padding: 24px; animation: fadeIn .25s ease-out; }
+.moment.out { animation: fadeOut .25s forwards; }
+.m-card { background: var(--card-elev); border-radius: 28px; padding: 26px 24px 20px; width: 100%; max-width: 340px; text-align: center; box-shadow: var(--shadow); animation: momentIn .5s cubic-bezier(.2,1.3,.4,1); }
+.m-k { color: var(--text2); font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .6px; }
+.m-badge { width: 112px; height: 112px; margin: 14px auto 12px; border-radius: 56px; background: linear-gradient(135deg, #ffd60a, #ff9f0a); display: flex; align-items: center; justify-content: center; font-size: 56px; box-shadow: 0 0 0 8px rgba(255,159,10,.18), 0 12px 32px rgba(255,159,10,.45); }
+.moment.rankup .m-badge { background: linear-gradient(135deg, #bf5af2, #ff9f0a); box-shadow: 0 0 0 8px rgba(191,90,242,.18), 0 12px 32px rgba(191,90,242,.45); }
+.m-lv { color: #fff; font-size: 54px; font-weight: 800; font-variant-numeric: tabular-nums; text-shadow: 0 2px 8px rgba(0,0,0,.2); }
+.m-v { font-size: 28px; font-weight: 800; letter-spacing: -.3px; }
+.m-s { color: var(--text2); font-size: 15px; margin-top: 4px; }
+.m-go { margin-top: 18px; width: 100%; }
+@keyframes momentIn { from { opacity: 0; transform: scale(.7); } to { opacity: 1; transform: scale(1); } }
+@keyframes fadeIn { from { opacity: 0; } } @keyframes fadeOut { to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .banner.chip, .m-card, .moment { animation: none !important; } }
 .banner.freeze .ic { background: linear-gradient(135deg, #8fdcff, #32ade6); }
 .banner.rankup .ic { background: linear-gradient(135deg, #bf5af2, #ff9f0a); }
 .ovr-xp { text-align: right; color: var(--text2); font-size: 14px; font-variant-numeric: tabular-nums; line-height: 1.35; }
@@ -514,7 +556,7 @@ body.has-newrem .toast, body.has-newrem .boost { bottom: calc(var(--sab) + 136px
 @media (min-width: 760px) {
   #app { left: 50%; width: 720px; margin-left: -360px; border-left: .5px solid var(--sep); border-right: .5px solid var(--sep); }
   .sheet { left: 50%; right: auto; width: 640px; margin-left: -320px; }
-  .banner { left: 50%; right: auto; width: 560px; margin-left: -280px; }
+  .banner:not(.chip) { left: 50%; right: auto; width: 560px; margin-left: -280px; }
 }
 </style>
 </head>
@@ -527,7 +569,7 @@ body.has-newrem .toast, body.has-newrem .boost { bottom: calc(var(--sab) + 136px
 <script src="game.js"></script>
 <script>
 'use strict';
-const APP_VERSION = '1.4.3';
+const APP_VERSION = '1.4.4';
 // 'stable' for the live app; 'beta' for the side-by-side test copy (own database, name, icon and cache).
 const CHANNEL = 'beta';
 const IS_BETA = CHANNEL === 'beta';
@@ -1033,29 +1075,85 @@ const Boost = {
     setTimeout(() => el.remove(), 250);
   }
 };
+// Celebrations (1.4.4), one at a time: small news (achievements, skill level-ups, streak freezes) is a chip at the
+// top that clears the page title; back-to-back chips merge into one. An overall level-up or a new rank gets a full
+// moment: a centered card over a dimmed page, after the XP card has had a beat to fill.
 const FB = {
   q: [], busy: false,
   push(ev) { this.q.push(ev); this.run(); },
-  async run() { if (this.busy) return; this.busy = true; while (this.q.length) await showBanner(this.q.shift()); this.busy = false; }
+  async run() {
+    if (this.busy) return; this.busy = true;
+    await new Promise(r => setTimeout(r, 60)); // let one check-off's events arrive together
+    while (this.q.length) {
+      const ev = this.q.shift();
+      if (isMoment(ev)) { await showMoment(ev); continue; }
+      const batch = [ev];
+      while (this.q.length && !isMoment(this.q[0])) batch.push(this.q.shift());
+      await showChip(batch);
+    }
+    this.busy = false;
+  }
 };
-function showBanner(ev) {
+const isMoment = ev => ev.type === 'levelup' && ev.scope === 'overall';
+function chipParts(ev) {
+  if (ev.type === 'freeze') return { icon: '❄️', k: 'Streak freeze earned', v: ev.text, cls: 'freeze' };
+  if (ev.type === 'levelup') return { icon: '⬆️', k: `${(skillById(ev.id) || {}).name || 'Skill'} level up`, v: `Level ${ev.level}`, cls: '' };
+  if (ev.type === 'quest') return { icon: '🎯', k: 'Weekly goal hit', v: ev.text, cls: 'quest' };
+  return { icon: ev.ach.icon || '🏆', k: 'Achievement unlocked', v: Game.achievementName(ev.ach), cls: '', ach: true };
+}
+function showChip(batch) {
   return new Promise(res => {
+    const parts = batch.map(chipParts);
+    const achs = parts.filter(p => p.ach).length;
+    let p = parts[0];
+    if (batch.length > 1) p = achs === batch.length ? { icon: '🏆', k: `${achs} achievements unlocked`, v: parts.map(x => x.v).slice(0, 2).join(' · ') + (achs > 2 ? ' …' : ''), cls: '', ach: true }
+      : { icon: parts[0].icon, k: `${batch.length} new`, v: parts.map(x => x.k.replace(' unlocked', '').replace(' earned', '')).join(' · '), cls: parts[0].cls };
     const el = document.createElement('div');
-    el.className = 'banner';
-    let icon, k, v;
-    const rank = ev.type === 'levelup' && ev.scope === 'overall' ? Game.rankUp(ev.from || ev.level - 1, ev.level) : null;
-    if (rank) { icon = rank.icon; k = 'New rank'; v = `${rank.title} · Level ${ev.level}`; el.classList.add('rankup'); }
-    else if (ev.type === 'levelup') { icon = '⬆️'; k = ev.scope === 'overall' ? `Level up · ${Game.rankFor(ev.level).title}` : `${(skillById(ev.id) || {}).name || 'Skill'} level up`; v = `Level ${ev.level}`; }
-    else if (ev.type === 'freeze') { icon = '❄️'; k = 'Streak freeze earned'; v = ev.text; el.classList.add('freeze'); }
-    else { icon = ev.ach.icon || '🏆'; k = 'Achievement unlocked'; v = Game.achievementName(ev.ach); }
-    el.innerHTML = `<div class="ic">${esc(icon)}</div><div><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div></div>`;
+    el.className = 'banner chip ' + (p.cls || '');
+    el.setAttribute('role', 'status');
+    el.innerHTML = `<div class="ic">${esc(p.icon)}</div><div style="min-width:0"><div class="k">${esc(p.k)}</div><div class="v">${esc(p.v)}</div></div>`;
     document.body.appendChild(el);
-    const done = () => { el.classList.add('out'); setTimeout(() => { el.remove(); res(); }, 250); };
-    el.addEventListener('click', done, { once: true });
-    if (ev.type === 'levelup' && !reduceMotion()) { try { if (navigator.vibrate) navigator.vibrate(rank ? [18, 60, 18] : 12); } catch (e) { /* no haptics here */ } }
-    setTimeout(done, rank ? 3200 : ev.type === 'levelup' ? 2200 : 2600);
+    Cele.play(batch.some(e => e.type === 'quest') ? 'quest' : 'chip');
+    let gone = false;
+    const done = () => { if (gone) return; gone = true; el.classList.add('out'); setTimeout(() => { el.remove(); res(); }, 250); };
+    el.addEventListener('click', () => { if (p.ach) go('#/achievements'); done(); }, { once: true });
+    setTimeout(done, batch.length > 1 ? 2800 : 2300);
   });
 }
+function showMoment(ev) {
+  return new Promise(res => {
+    const rank = Game.rankUp(ev.from || ev.level - 1, ev.level);
+    const now = Game.rankFor(ev.level);
+    const el = document.createElement('div');
+    el.className = 'moment' + (rank ? ' rankup' : '');
+    el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', rank ? `New rank: ${rank.title}` : `Level ${ev.level}`);
+    const next = now.next ? `Next rank: ${now.next.title} at level ${now.next.level}` : 'Top of the ladder.';
+    el.innerHTML = `<div class="m-card">
+      <div class="m-k">${rank ? 'New rank' : 'Level up'}</div>
+      <div class="m-badge">${rank ? esc(rank.icon) : `<span class="m-lv">${ev.level}</span>`}</div>
+      <div class="m-v">${rank ? esc(rank.title) : `Level ${ev.level}`}</div>
+      <div class="m-s">${rank ? `Level ${ev.level} · ${esc(next)}` : `${esc(now.icon)} ${esc(now.title)} · ${esc(next)}`}</div>
+      <button class="btn primary m-go" data-moment-close>Keep going</button>
+    </div>`;
+    let gone = false;
+    const done = () => { if (gone) return; gone = true; clearTimeout(t); el.classList.add('out'); setTimeout(() => { el.remove(); res(); }, 250); };
+    setTimeout(() => {
+      document.body.appendChild(el);
+      el.addEventListener('click', e => { if (e.target === el || e.target.closest('[data-moment-close]')) done(); });
+      Cele.play(rank ? 'rank' : 'level');
+      Cele.buzz(rank ? [18, 60, 18, 60, 30] : [14, 50, 14]);
+      const b = el.querySelector('.m-go'); if (b) b.focus({ preventScroll: true });
+    }, Boost.el ? 700 : 0);
+    const t = setTimeout(done, (Boost.el ? 700 : 0) + (rank ? 4500 : 3400));
+  });
+}
+// Sound and vibration for celebrations. Sound is opt-in per device (Settings → Celebrations); vibration is on by
+// default where the device supports it (Android, some desktops; iPhone web apps can't vibrate).
+const Cele = {
+  ctx: null,
+  play(kind) { /* sounds arrive in 1.4.6 */ },
+  buzz(pattern) { if (reduceMotion()) return; try { if (navigator.vibrate) navigator.vibrate(pattern); } catch (e) { /* no haptics here */ } }
+};
 
 // ---------- routing ----------
 let sticky = new Set(); // items completed in the current view; stay visible until navigation
@@ -1288,7 +1386,7 @@ function renderLists() {
     <div role="main" class="content tabbed">
       ${syncBannerHTML()}
       ${backupNudgeHTML()}
-      ${start ? startCardsHTML() : ''}
+      ${start ? todayCardHTML() + startCardsHTML() : ''}
       <div class="smart" style="margin-top:4px">${tiles}</div>
       <div class="section">My Lists</div>
       <div class="card">${cats || '<div class="empty">No lists yet</div>'}</div>
@@ -1298,11 +1396,42 @@ function renderLists() {
     ${tabBarHTML('lists')}
   </div>`;
 }
+// Today card on the start page: one answer to "what's left today?" — a ring, the next three things, and setup links.
+function todayCardHTML() {
+  const tk = todayKey(), ib = Game.byId(S.items);
+  const p = Game.todayProgress(gameState(), tk);
+  const C = 2 * Math.PI * 26, frac = p.total ? p.done / p.total : 0;
+  const full = p.total > 0 && p.done >= p.total;
+  const left = p.total - p.done;
+  const h = !p.total ? 'Nothing on today' : full ? 'All done today' : `${left} left today`;
+  const sub = !p.total ? 'Add a habit or a reminder to get going.' : full ? `${p.done} of ${p.total} · Clean.` : `${p.done} of ${p.total} done`;
+  const rows = p.open.slice(0, 3).map(it => {
+    const st = Game.doneState(it, ib, IDX, tk);
+    const partial = !st.done && st.target > 1 && st.count > 0;
+    const sk = skillById(it.skillId);
+    return `<div class="td-row"><button class="checkwrap" data-act="toggle" data-id="${it.id}" aria-label="Complete ${esc(it.text)}"><span class="check ${partial ? 'partial' : ''}" style="--c:${sk ? skColor(sk) : 'var(--tint-fill)'}" data-n="${st.count}"></span></button><a class="t" href="#/list/today">${esc(it.text)}${st.target > 1 ? ` <small>${st.count}/${st.target}</small>` : ''}</a></div>`;
+  }).join('');
+  const setup = !S.categories.some(isDayList) && !S.settings.plannerSetupDismissed && pageOn('planner');
+  const foot = [p.open.length > 3 ? `<a href="#/list/today">+${p.open.length - 3} more</a>` : p.total ? `<a href="#/list/today">Open Today</a>` : `<button data-act="habit-new">New Habit</button>`];
+  if (setup) foot.push(`<button data-act="day-lists-menu">Plan your week with day lists</button>`);
+  return `<section class="todaycard" aria-label="Today">
+    <div class="td-top"><div class="td-ring ${full ? 'full' : ''}" role="img" aria-label="${p.done} of ${p.total} done today"><svg viewBox="0 0 64 64"><circle class="trk" cx="32" cy="32" r="26"/><circle class="val" cx="32" cy="32" r="26" stroke-dasharray="${C.toFixed(1)}" stroke-dashoffset="${(C * (1 - frac)).toFixed(1)}"/></svg><b>${full ? '✓' : p.total ? Math.round(frac * 100) + '%' : '–'}</b></div>
+      <div><div class="td-h">${esc(h)}</div><div class="td-sub">${esc(sub)}</div></div></div>
+    ${rows ? `<div class="td-rows">${rows}</div>` : ''}
+    <div class="td-foot">${foot.join('')}</div>
+  </section>`;
+}
+function dayListsMenu() {
+  Sheet.push(menuSheet('Plan your week with day lists', [
+    { label: 'Mon–Fri + Sat & Sun', run: () => createDayLists('week6') },
+    { label: 'Mon–Sun', run: () => createDayLists('week7') },
+    { label: 'Not now', run: () => { saveSettings({ plannerSetupDismissed: true }); render(); } }
+  ]));
+}
 // ---------- planner (Reminders-widget board) ----------
 function renderPlanner() {
   const tk = todayKey(), ib = Game.byId(S.items);
   const lists = plannerLists();
-  const hasDayLists = S.categories.some(isDayList);
   const tiles = lists.map(cat => {
     const entries = listEntries(cat, tk);
     const open = entries.filter(e => !entryDone(e, tk, ib));
@@ -1325,7 +1454,6 @@ function renderPlanner() {
       <button class="ptile-add" data-act="quick-add" data-cat="${cat.id}" aria-label="Add to ${esc(cat.name)}">${ICONS.plus}</button>
     </div>`;
   }).join('');
-  const setup = !hasDayLists && !S.settings.plannerSetupDismissed ? `<div class="infocard"><div class="h">Plan your week with day lists</div><p>One list per day, like Reminders widgets. Your habits fill them automatically: a daily habit shows up in every day.</p><div class="acts"><button class="primary" data-act="day-lists" data-kind="week6">Mon–Fri + Sat & Sun</button><button data-act="day-lists" data-kind="week7">Mon–Sun</button><button class="plain" data-act="planner-setup-dismiss">Not now</button></div></div>` : '';
   app.innerHTML = `<div class="screen">
     <div class="nav" role="navigation" aria-label="Page"><button class="navbtn" data-act="planner-edit">Edit</button><div class="spacer"></div><button class="navbtn" data-act="capture" aria-label="Capture from photo">${ICONS.camera}</button><a class="navbtn" href="#/settings" aria-label="Settings">${ICONS.settings}</a></div>
     <div role="main" class="content tabbed">
@@ -1333,8 +1461,8 @@ function renderPlanner() {
       <div class="wkline">This week · ${esc(weekRangeLabel(tk))}</div>
       ${syncBannerHTML()}
       ${backupNudgeHTML()}
+      ${todayCardHTML()}
       ${startCardsHTML()}
-      ${setup}
       <div class="ptiles">${tiles}</div>
       ${lists.length ? '' : '<div class="empty">No lists on the Planner. Tap Edit to choose some.</div>'}
     </div>
@@ -3684,6 +3812,7 @@ document.addEventListener('click', e => {
     case 'planner-edit': Sheet.push(plannerEditSheet()); break;
     case 'planner-setup-dismiss': saveSettings({ plannerSetupDismissed: true }); render(); break;
     case 'day-lists': createDayLists(t.dataset.kind); break;
+    case 'day-lists-menu': dayListsMenu(); break;
     // habits
     case 'habit-new': Sheet.push(habitSheet()); break;
     case 'habit-sort': if (Game.HABIT_SORTS.includes(t.dataset.v)) { saveSettings({ habitSort: t.dataset.v }); render(); } break; // this device only (not in SYNCED_SETTINGS)
