@@ -445,6 +445,14 @@ a { color: var(--tint); text-decoration: none; }
 .skmore summary::-webkit-details-marker { display: none; }
 .skmore summary small { color: var(--text2); font-weight: 400; margin-left: auto; font-size: 14px; }
 .skmore[open] summary { margin-bottom: 12px; }
+.quest { background: var(--card); border-radius: var(--radius); padding: 12px 14px; margin-bottom: 12px; }
+.q-top { display: flex; align-items: baseline; justify-content: space-between; }
+.q-k { font-weight: 700; } .q-v { color: var(--text2); font-size: 15px; font-variant-numeric: tabular-nums; } .q-v b { color: var(--text); }
+.q-bar { position: relative; height: 10px; border-radius: 5px; background: var(--fill2); margin: 8px 0 6px; }
+.q-bar i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 5px; background: var(--tint-fill); transition: width .5s cubic-bezier(.2,.8,.2,1); }
+.quest.hit .q-bar i { background: var(--c-green); }
+.q-bar s { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--text); border-radius: 1px; opacity: .55; }
+.q-msg { color: var(--text2); font-size: 14px; }
 .infocard { background: var(--card); border-radius: var(--radius); padding: 14px 16px; margin-bottom: 14px; }
 .infocard .h { font-weight: 700; margin-bottom: 4px; }
 .infocard p { margin: 0 0 10px; color: var(--text2); font-size: 15px; line-height: 1.35; }
@@ -580,7 +588,7 @@ body.has-newrem .toast, body.has-newrem .boost { bottom: calc(var(--sab) + 136px
 <script src="game.js"></script>
 <script>
 'use strict';
-const APP_VERSION = '1.4.5';
+const APP_VERSION = '1.4.6';
 // 'stable' for the live app; 'beta' for the side-by-side test copy (own database, name, icon and cache).
 const CHANNEL = 'beta';
 const IS_BETA = CHANNEL === 'beta';
@@ -804,6 +812,7 @@ function completeItem(id, day, opts) {
   const before = TOTALS;
   const habit = (() => { const x = itemById(id); const r = x && x.parentId ? itemById(x.parentId) : x; return r && r.type === 'habit' ? r : null; })();
   const freezesBefore = habit ? Game.habitStreak(habit, IDX, todayKey()).freezes : 0;
+  const questBefore = habit ? Game.weekQuest(gameState(), todayKey(), S.settings.dayStartHour).hit : true;
   const plan = Game.planComplete(gameState(), id, new Date(), Object.assign({ date: day }, opts.idGen ? { idGen: opts.idGen } : {}));
   if (plan.blocked) return -1;
   if (!plan.completions.length) return 0;
@@ -824,6 +833,8 @@ function completeItem(id, day, opts) {
   }
   for (const ev of Game.diffLevels(before, TOTALS)) if (ev.scope === 'overall') FB.push(Object.assign(ev, { from: Game.levelFromXp(before.overall).level }));
   if (habit && Game.habitStreak(habit, IDX, todayKey()).freezes > freezesBefore) FB.push({ type: 'freeze', text: habit.text });
+  if (!questBefore) { const q = Game.weekQuest(gameState(), todayKey(), S.settings.dayStartHour); if (q.hit) FB.push({ type: 'quest', text: `${q.goal}% of this week's habits` }); }
+  if (!opts.quiet) Cele.play('check');
   runAchievementChecks();
   render();
   if (plan.inferred.length || plan.completions.some(c => !c.skillId)) SkillAI.schedule(800);
@@ -1163,8 +1174,34 @@ function showMoment(ev) {
 // default where the device supports it (Android, some desktops; iPhone web apps can't vibrate).
 const Cele = {
   ctx: null,
-  play(kind) { /* sounds arrive in 1.4.6 */ },
-  buzz(pattern) { if (reduceMotion()) return; try { if (navigator.vibrate) navigator.vibrate(pattern); } catch (e) { /* no haptics here */ } }
+  // Short synth cues, no audio files: [frequency Hz, start s, length s] per note.
+  CUES: {
+    check: [[880, 0, 0.07]],
+    chip: [[660, 0, 0.09], [990, 0.08, 0.12]],
+    quest: [[523, 0, 0.1], [659, 0.09, 0.1], [784, 0.18, 0.18]],
+    level: [[523, 0, 0.1], [659, 0.08, 0.1], [784, 0.16, 0.1], [1047, 0.24, 0.26]],
+    rank: [[392, 0, 0.12], [523, 0.1, 0.12], [659, 0.2, 0.12], [784, 0.3, 0.12], [1047, 0.42, 0.4], [1319, 0.42, 0.4]]
+  },
+  play(kind) {
+    if (!S.settings || !S.settings.celeSound) return;
+    const notes = this.CUES[kind]; if (!notes) return;
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+      if (!this.ctx) this.ctx = new AC();
+      if (this.ctx.state === 'suspended') this.ctx.resume();
+      const t0 = this.ctx.currentTime + 0.01;
+      for (const [f, at, len] of notes) {
+        const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+        o.type = 'triangle'; o.frequency.value = f;
+        g.gain.setValueAtTime(0.0001, t0 + at);
+        g.gain.exponentialRampToValueAtTime(0.18, t0 + at + 0.012);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + at + len);
+        o.connect(g); g.connect(this.ctx.destination);
+        o.start(t0 + at); o.stop(t0 + at + len + 0.02);
+      }
+    } catch (e) { /* audio not available */ }
+  },
+  buzz(pattern) { if (reduceMotion() || (S.settings && S.settings.celeBuzz === false)) return; try { if (navigator.vibrate) navigator.vibrate(pattern); } catch (e) { /* no haptics here */ } }
 };
 
 // ---------- routing ----------
@@ -1533,6 +1570,18 @@ function weekRecapHTML(tk) {
     <p>${esc(line)}${r.best ? ` Best: <b>${esc(r.best.text)}</b> ${r.best.hits}/${r.best.slots}.` : ''}</p>
   </div>`;
 }
+// This week's goal (1.4.6): a bar to the goal line and how many check-ins are still needed.
+function weekQuestHTML(tk) {
+  const q = Game.weekQuest(gameState(), tk, S.settings.dayStartHour);
+  if (!q.slots) return '';
+  const fill = Math.min(100, q.slots ? q.hits / q.slots * 100 : 0);
+  const msg = q.hit ? (q.hits >= q.slots ? 'Perfect week so far.' : 'Goal hit. Keep stacking.') : `${q.needed} more check-in${q.needed === 1 ? '' : 's'} to hit ${q.goal}%`;
+  return `<div class="quest ${q.hit ? 'hit' : ''}" role="group" aria-label="Weekly goal">
+    <div class="q-top"><span class="q-k">🎯 Weekly goal</span><span class="q-v"><b>${q.pct}%</b> of ${q.goal}%</span></div>
+    <div class="q-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${q.pct}" aria-label="${q.pct}% of this week's habits done"><i style="width:${fill.toFixed(1)}%"></i><s style="left:${q.goal}%"></s></div>
+    <div class="q-msg">${esc(msg)}</div>
+  </div>`;
+}
 function weekStripHTML(it, tk, ib) {
   const sk = skillById(it.skillId);
   const color = sk ? skColor(sk) : 'var(--tint)';
@@ -1574,6 +1623,7 @@ function renderHabits() {
     <div role="main" class="content tabbed">
       <div class="title-lg"><span>Habits</span><span class="count">${dueToday}</span></div>
       <div class="wkline">${habits.length ? `${dueToday ? `${dueToday} left today` : 'All done for today'} · this week ${esc(weekRangeLabel(tk))}` : 'Habits repeat on the days you choose and fill your day lists.'}</div>
+      ${habits.length ? weekQuestHTML(tk) : ''}
       ${sortBar}
       ${habits.length ? weekRecapHTML(tk) : ''}
       ${duplicateCardsHTML()}
@@ -2286,6 +2336,13 @@ async function renderSettings() {
         <div class="fld"><span class="l">Skills</span><span class="v">Always on</span></div>
       </div>
       <div class="note">Turning a page off only hides it. Your day lists, habits and reviews stay.</div>
+      <div class="group-h">Goals and celebrations</div>
+      <div class="grp">
+        <div class="fld"><span class="l">Weekly goal<small class="srcnote">Share of this week's habit check-ins</small></span><select data-set="weeklyGoal" aria-label="Weekly goal">${Game.WEEKLY_GOALS.map(g => `<option value="${g}" ${g === Game.weeklyGoalOf(S.settings) ? 'selected' : ''}>${g}%</option>`).join('')}</select></div>
+        <div class="fld"><span class="l">Sound<small class="srcnote">Check-offs, level-ups, new ranks</small></span><input type="checkbox" class="switch" data-set="celeSound" ${S.settings.celeSound ? 'checked' : ''} aria-label="Sound"></div>
+        <div class="fld"><span class="l">Vibration<small class="srcnote">Level-ups and new ranks</small></span><input type="checkbox" class="switch" data-set="celeBuzz" ${S.settings.celeBuzz !== false ? 'checked' : ''} aria-label="Vibration"></div>
+      </div>
+      <div class="note">Sound and vibration are set per device and follow your phone's silent switch. iPhone web apps can't vibrate.</div>
       ${deskSettingsHTML()}
       <div class="group-h">Backup</div>
       <div class="grp">
@@ -3970,6 +4027,9 @@ document.addEventListener('change', e => {
     if (k === 'dayStartHour') { saveSettings({ dayStartHour: +el.value }); }
     else if (k === 'defaultCategoryId') saveSettings({ defaultCategoryId: el.value });
     else if (k === 'modelPreset') { if (el.value === '__custom') { saveSettings({ model: '' }); render(); } else saveSettings({ model: el.value }); }
+    else if (k === 'weeklyGoal') { saveSettings({ weeklyGoal: +el.value }); }
+    else if (k === 'celeSound') { saveSettings({ celeSound: el.checked }); if (el.checked) Cele.play('level'); } // this device only (not in SYNCED_SETTINGS)
+    else if (k === 'celeBuzz') { saveSettings({ celeBuzz: el.checked }); if (el.checked) Cele.buzz([14, 50, 14]); } // this device only
     else if (k === 'aiSkillCheck') { saveSettings({ aiSkillCheck: el.checked }); if (el.checked) SkillAI.schedule(500); const st = $('#skillstatus'); if (st) st.textContent = skillStatusText(); }
   }
   if (el.id === 'modelcustom') saveSettings({ model: el.value.trim() || Game.DEFAULT_MODEL });

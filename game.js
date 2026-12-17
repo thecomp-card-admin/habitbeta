@@ -1468,7 +1468,7 @@ var Game = (function () {
   // that holds only the shared preferences: never the API key, and not device-only fields (backup date, first launch).
   // Conflicts: the newest edit wins (ms timestamps); exact ties go to the higher device id. The server uses the same rule.
   const SYNC_STORES = Object.freeze(['categories', 'items', 'completions', 'achievements', 'skills', 'reviews', 'settings']);
-  const SYNCED_SETTINGS = Object.freeze(['dayStartHour', 'defaultCategoryId', 'model', 'aiSkillCheck', 'pages', 'coreValues', 'reviewDismissed', 'plannerSetupDismissed']);
+  const SYNCED_SETTINGS = Object.freeze(['dayStartHour', 'defaultCategoryId', 'model', 'aiSkillCheck', 'pages', 'coreValues', 'reviewDismissed', 'plannerSetupDismissed', 'weeklyGoal']);
   function syncKey(store, id) { return store + ':' + id; }
   function splitSyncKey(k) {
     const s = String(k), i = s.indexOf(':');
@@ -1492,6 +1492,7 @@ var Game = (function () {
     if (Array.isArray(r.coreValues)) out.coreValues = r.coreValues.filter(v => v && typeof v === 'object' && String(v.name || '').trim()).map(v => normalizeCoreValue(v, null));
     if (r.reviewDismissed && typeof r.reviewDismissed === 'object' && !Array.isArray(r.reviewDismissed)) out.reviewDismissed = Object.fromEntries(Object.entries(r.reviewDismissed).filter(([, v]) => v === true));
     if (typeof r.plannerSetupDismissed === 'boolean') out.plannerSetupDismissed = r.plannerSetupDismissed;
+    if (WEEKLY_GOALS.includes(r.weeklyGoal)) out.weeklyGoal = r.weeklyGoal;
     return out;
   }
   // A record from another device, cleaned up for this one. The row's id always wins. → record | null (unusable)
@@ -1763,6 +1764,18 @@ var Game = (function () {
     return b.level > a.level ? b : null;
   }
 
+  // ---------- weekly goal (1.4.6) ----------
+  // The share of this week's scheduled habit check-ins (Monday → Sunday, upcoming days included) to hit.
+  const WEEKLY_GOALS = Object.freeze([50, 60, 70, 80, 90, 100]); const DEFAULT_WEEKLY_GOAL = 80;
+  function weeklyGoalOf(settings) { const g = settings && settings.weeklyGoal; return WEEKLY_GOALS.includes(g) ? g : DEFAULT_WEEKLY_GOAL; }
+  // → { goal, pct, hits, slots, target (check-ins needed for the goal), needed (still to do), hit, weekStart, weekEnd }
+  function weekQuest(state, todayKey, dayStartHour) {
+    const goal = weeklyGoalOf(state.settings);
+    const r = weekRecap(state, weekStartKey(todayKey), dayStartHour);
+    const target = Math.ceil(r.slots * goal / 100);
+    return { goal, pct: r.pct, hits: r.hits, slots: r.slots, target, needed: Math.max(0, target - r.hits), hit: r.slots > 0 && r.hits >= target, weekStart: r.weekStart, weekEnd: r.weekEnd };
+  }
+
   // ---------- today's progress (1.4.4) ----------
   // What "today" asks of you: habits scheduled today, plus tasks due today or earlier (or undated in today's day
   // list) that are open, plus tasks checked off today. Each counts once (a count habit is done at its target).
@@ -1846,7 +1859,7 @@ var Game = (function () {
     detectListDays, normalizeDays, isDayList, listDaysLabel, listCoversDay, dayListInstances, dayState, weekStrip,
     DAY_LIST_PRESETS, dayListPreset,
     // habits
-    duplicateHabitGroups, planMergeHabits, HABIT_SUGGESTIONS, habitSuggestions, HABIT_SORTS, sortHabits, weekRecap, todayProgress,
+    duplicateHabitGroups, planMergeHabits, HABIT_SUGGESTIONS, habitSuggestions, HABIT_SORTS, sortHabits, weekRecap, todayProgress, WEEKLY_GOALS, DEFAULT_WEEKLY_GOAL, weeklyGoalOf, weekQuest,
     // skills
     inferSkill, resolveSkill, matchByName, normWords, keywordForms,
     // completions
