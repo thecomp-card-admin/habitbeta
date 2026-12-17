@@ -435,6 +435,16 @@ a { color: var(--tint); text-decoration: none; }
 .ptile-add svg { width: 20px; height: 20px; stroke-width: 2.4; }
 .ptile-add:active { background: var(--fill); }
 /* cards on the start pages (set up week, duplicates, review due) */
+.ach .ic { position: relative; }
+.ach .tierx { position: absolute; right: -6px; bottom: -4px; font-style: normal; font-size: 10px; font-weight: 800; background: var(--c-orange); color: #fff; border-radius: 8px; padding: 1px 4px; line-height: 1.2; }
+.tiers-won { display: flex; gap: 4px; margin-top: 6px; flex-wrap: wrap; }
+.tiers-won span { font-size: 11px; font-weight: 700; color: #a35a00; background: rgba(255,149,0,.16); border-radius: 6px; padding: 1px 6px; }
+@media (prefers-color-scheme: dark) { .tiers-won span { color: #ffb340; } }
+.skmore { margin-top: 12px; }
+.skmore summary { list-style: none; background: var(--card); border-radius: var(--radius); padding: 12px 16px; min-height: 48px; display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 600; }
+.skmore summary::-webkit-details-marker { display: none; }
+.skmore summary small { color: var(--text2); font-weight: 400; margin-left: auto; font-size: 14px; }
+.skmore[open] summary { margin-bottom: 12px; }
 .infocard { background: var(--card); border-radius: var(--radius); padding: 14px 16px; margin-bottom: 14px; }
 .infocard .h { font-weight: 700; margin-bottom: 4px; }
 .infocard p { margin: 0 0 10px; color: var(--text2); font-size: 15px; line-height: 1.35; }
@@ -487,7 +497,8 @@ button.wkc:active { background: var(--fill); }
 .sugg { display: flex; flex-wrap: wrap; gap: 8px; }
 .sugg button { min-height: 36px; padding: 0 12px; border-radius: 18px; background: var(--card); border: 1.5px solid var(--sep); font-size: 15px; font-weight: 500; color: var(--text); }
 .sugg button.on { background: var(--tint-fill); border-color: var(--tint); color: #fff; }
-.intro.left { justify-content: flex-start; }
+.sugg.goals { gap: 10px; } .sugg.goals button { min-height: 44px; font-size: 16px; padding: 0 16px; border-radius: 22px; }
+.intro.left { justify-content: flex-start; padding-top: calc(var(--sat) + 52px); }
 .intro .addown { display: flex; gap: 8px; margin-top: 6px; }
 .intro .addown input { flex: 1; min-width: 0; border: 1.5px solid var(--sep); background: var(--card); border-radius: 12px; padding: 10px 12px; font-size: 16px; outline: none; }
 .intro .addown button { color: var(--tint); font-weight: 600; padding: 0 10px; }
@@ -569,7 +580,7 @@ body.has-newrem .toast, body.has-newrem .boost { bottom: calc(var(--sab) + 136px
 <script src="game.js"></script>
 <script>
 'use strict';
-const APP_VERSION = '1.4.4';
+const APP_VERSION = '1.4.5';
 // 'stable' for the live app; 'beta' for the side-by-side test copy (own database, name, icon and cache).
 const CHANNEL = 'beta';
 const IS_BETA = CHANNEL === 'beta';
@@ -838,7 +849,8 @@ function runAchievementChecks() {
   if (!res.unlocked.length && !res.created.length) return;
   const ops = [];
   for (const u of res.unlocked) { const i = S.achievements.findIndex(a => a.id === u.id); if (i >= 0) S.achievements[i] = u; else S.achievements.push(u); ops.push({ store: 'achievements', put: u }); FB.push({ type: 'achievement', ach: u }); }
-  for (const c of res.created) { S.achievements.push(c); ops.push({ store: 'achievements', put: c }); }
+  // A tier made and reached in the same pass (bulk history: an import, a sync pull, a desk credit) is in both lists.
+  for (const c of res.created) { if (S.achievements.some(x => x.id === c.id)) continue; S.achievements.push(c); ops.push({ store: 'achievements', put: c }); }
   persist(ops);
 }
 function addCategory(spec) {
@@ -1233,6 +1245,7 @@ function suggestionGroups(p) {
     skill: skillById(g.skillId),
     items: g.items.filter(x => !have.has(Game.normalizeText(x.text))).map(x => Object.assign({ key: g.skillId + '|' + x.text }, x))
   })).filter(g => g.items.length);
+  if (goalPick.size) groups.sort((a, b) => goalPick.has(b.skill.id) - goalPick.has(a.skill.id)); // your goals' habits first
   if (p.custom.length) groups.push({ skill: null, items: p.custom });
   return groups;
 }
@@ -1257,13 +1270,33 @@ function createPickedHabits(p) {
   for (const x of chosen) addItem({ text: x.text, type: 'habit', repeat: { kind: 'daily' }, timesPerDay: x.timesPerDay, tier: x.tier, categoryId: null, skillId: x.skillId, skillSource: x.skillId ? 'auto' : null });
   return chosen.length;
 }
+// Goals (1.4.5): what you're working on picks the first habits for you, so the first check-off is a minute away.
+const GOALS = { sk_strength: 'Get stronger', sk_dexterity: 'Move better', sk_endurance: 'Build endurance', sk_vitality: 'Feel healthier', sk_clarity: 'Clear my head', sk_learning: 'Learn more', sk_career: 'Grow my career', sk_wealth: 'Build wealth', sk_social: 'Show up for people', sk_upkeep: 'Keep life in order' };
+let goalPick = new Set();
+function goalSkills() { return sortedSkills().filter(sk => Game.habitSuggestions(S.skills).some(g => g.skillId === sk.id && g.items.length)); }
+// Up to three picks: the top suggestion for each goal, then seconds, in the order the goals appear.
+function preselectForGoals(p) {
+  const groups = suggestionGroups(p).filter(g => g.skill && goalPick.has(g.skill.id));
+  for (let round = 0; round < 3 && p.sel.size < 3; round++) for (const g of groups) { if (p.sel.size >= 3) break; if (g.items[round]) p.sel.add(g.items[round].key); }
+}
 function renderOnboarding() {
+  if (onboardStep === 'goals') {
+    const skills = goalSkills();
+    app.innerHTML = `<div class="screen"><div class="intro left" style="padding-bottom:20px">
+      <h1>What are you working on?</h1>
+      <p>Pick one or more. We'll suggest a few daily habits to match.</p>
+      <div class="sugg goals">${skills.map(sk => `<button class="${goalPick.has(sk.id) ? 'on' : ''}" data-act="goal-toggle" data-id="${sk.id}" aria-pressed="${goalPick.has(sk.id)}">${esc(sk.icon)} ${esc(GOALS[sk.id] || 'Level up ' + sk.name)}</button>`).join('')}</div>
+    </div>
+    <div class="obfoot"><button class="btn primary" data-act="onboard-goals" ${goalPick.size ? '' : 'disabled'}>${goalPick.size ? 'Next' : 'Pick at least one'}</button>
+    <button class="link" data-act="onboard-goals-skip">I'll pick habits myself</button></div></div>`;
+    return;
+  }
   if (onboardStep === 'habits') {
     if (!picker) picker = newPicker();
     const n = pickedSuggestions(picker).length;
     app.innerHTML = `<div class="screen"><div class="intro left" id="onb" style="padding-bottom:20px">
-      <h1>What daily habits make you better?</h1>
-      <p>Pick a few to start. Each one becomes a daily habit that shows up every day and boosts a skill. You can change the days anytime.</p>
+      <h1>${goalPick.size ? 'Start with these' : 'What daily habits make you better?'}</h1>
+      <p>${goalPick.size ? 'Three is a good start. Swap any of them, or add your own.' : 'Pick a few to start. Each one becomes a daily habit and boosts a skill.'} You can change the days anytime.</p>
       <div>${suggestionsHTML(picker)}</div>
       <div class="sugg-g">Add your own</div>
       <div class="addown"><input id="own-habit" placeholder="e.g. Pray, Cold shower" enterkeyhint="done" autocapitalize="sentences" autocomplete="off"><button data-act="sugg-own">Add</button></div>
@@ -1291,7 +1324,7 @@ function renderOnboarding() {
 }
 function finishOnboarding() {
   saveSettings({ onboarded: true });
-  picker = null; onboardStep = 'welcome';
+  picker = null; onboardStep = 'welcome'; goalPick = new Set();
   location.hash = '#/';
   render();
 }
@@ -1350,6 +1383,8 @@ function plannerLists() {
 // Cards shared by the start pages: review due, duplicate habits.
 function reviewDueHTML() {
   if (!pageOn('review')) return '';
+  // Not in someone's first two weeks: a brand-new user has no year to look back on yet.
+  if (S.settings.firstLaunchAt && Date.now() - Date.parse(S.settings.firstLaunchAt) < 14 * 86400000) return '';
   const due = Game.reviewDue(todayKey(), S.reviews, S.settings.reviewDismissed);
   if (!due) return '';
   return `<div class="duebanner"><span class="ic">📝</span><a class="t" href="${rootHref('review')}" data-act="review-open" data-kind="${due.kind}" data-year="${due.year}"><b>Your ${due.year} ${due.kind === 'annual' ? 'Annual Review' : 'Integrity Report'} is due</b><span style="color:var(--text2)">Tap to start — the numbers are filled in for you.</span></a><button data-act="review-dismiss" data-id="${due.id}" aria-label="Dismiss">${ICONS.close}</button></div>`;
@@ -1404,7 +1439,8 @@ function todayCardHTML() {
   const full = p.total > 0 && p.done >= p.total;
   const left = p.total - p.done;
   const h = !p.total ? 'Nothing on today' : full ? 'All done today' : `${left} left today`;
-  const sub = !p.total ? 'Add a habit or a reminder to get going.' : full ? `${p.done} of ${p.total} · Clean.` : `${p.done} of ${p.total} done`;
+  const first = !S.completions.length && p.total > 0;
+  const sub = !p.total ? 'Add a habit or a reminder to get going.' : first ? 'Check one off for your first XP.' : full ? `${p.done} of ${p.total} · Clean.` : `${p.done} of ${p.total} done`;
   const rows = p.open.slice(0, 3).map(it => {
     const st = Game.doneState(it, ib, IDX, tk);
     const partial = !st.done && st.target > 1 && st.count > 0;
@@ -1622,14 +1658,22 @@ function suggestSheet() {
 }
 
 // ---------- skills tab ----------
+let skillsMoreOpen = false; // the folded 'not started' skills stay open across re-renders this session
+document.addEventListener('toggle', e => { if (e.target && e.target.classList && e.target.classList.contains('skmore')) skillsMoreOpen = e.target.open; }, true);
 function renderSkills() {
   const lv = Game.levelFromXp(TOTALS.overall);
   const rk = Game.rankFor(lv.level);
   const unlocked = S.achievements.filter(a => a.unlockedAt).length;
-  const tiles = sortedSkills().map(sk => {
+  const tile = sk => {
     const l = Game.levelFromXp(TOTALS.bySkill[sk.id] || 0);
     return `<a class="sktile" href="#/skill/${encodeURIComponent(sk.id)}" data-skill="${sk.id}"><div class="sk-top"><span class="catic" style="background:${skColor(sk)}">${esc(sk.icon)}</span><span class="sk-lv">Lv ${l.level}</span></div><div class="sk-name">${esc(sk.name)}</div><div class="bar"><i style="width:${pct(l.fraction)};background:${skColor(sk)}"></i></div><div class="sk-xp">${fmtNum(l.into)} / ${fmtNum(l.needed)} XP</div></a>`;
-  }).join('');
+  };
+  // Skills you've earned XP in come first; the rest fold away until they get going (all show on a fresh start).
+  const all = sortedSkills();
+  const active = all.filter(sk => (TOTALS.bySkill[sk.id] || 0) > 0);
+  const idle = active.length ? all.filter(sk => !(TOTALS.bySkill[sk.id] || 0)) : [];
+  const tiles = (active.length ? active : all).map(tile).join('');
+  const idleHTML = idle.length ? `<details class="skmore"${skillsMoreOpen ? ' open' : ''}><summary><span>${idle.length} more skill${idle.length === 1 ? '' : 's'}</span><small>${idle.slice(0, 4).map(sk => esc(sk.icon)).join(' ')} · not started</small></summary><div class="skgrid">${idle.map(tile).join('')}</div></details>` : '';
   const unsorted = S.items.filter(i => !i.skillId).length;
   const pending = SkillAI.pending().length;
   let note = '';
@@ -1642,6 +1686,7 @@ function renderSkills() {
       <div class="card ovr"><div class="ovr-top"><div><div class="ovr-k">Overall · ${esc(rk.icon)} ${esc(rk.title)}</div><div class="ovr-lv">Level ${lv.level}</div>${rk.next ? `<div class="ovr-next">${esc(rk.next.title)} at level ${rk.next.level}</div>` : ''}</div><div class="ovr-xp">${fmtNum(lv.into)} / ${fmtNum(lv.needed)} XP<br>${fmtNum(TOTALS.overall)} XP total</div></div><div class="bar"><i style="width:${pct(lv.fraction)}"></i></div></div>
       <a class="card achrow" href="#/achievements"><span class="catic trophy-ic">🏆</span><span class="name">Achievements</span><span class="right">${unlocked} unlocked${ICONS.chevR}</span></a>
       <div class="skgrid">${tiles || '<div class="empty" style="grid-column:1/-1">No skills. Add one with +.</div>'}</div>
+      ${idleHTML}
       ${note ? `<div class="sknote">${esc(note)}</div>` : ''}
     </div>
     ${tabBarHTML('skills')}
@@ -2190,16 +2235,30 @@ function quickAddSheet(catId) {
 // ---------- achievements view ----------
 function renderAchievements() {
   const ctx = Game.achievementContext(gameState(), new Date());
-  const unlocked = S.achievements.filter(a => a.unlockedAt).sort((a, b) => (a.unlockedAt < b.unlockedAt ? 1 : -1));
-  const locked = S.achievements.filter(a => !a.unlockedAt).map(a => ({ a, p: Game.achievementProgress(a, ctx) })).sort((x, y) => y.p.fraction - x.p.fraction);
-  const row = (a, p) => `<button class="ach ${a.unlockedAt ? 'on' : ''}" data-act="ach-open" data-id="${a.id}"><span class="ic">${esc(a.icon || '🏆')}</span><div class="body"><div class="nm">${esc(Game.achievementName(a))}</div>${a.unlockedAt ? `<div class="sub">Unlocked ${esc(new Date(a.unlockedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }))}</div>` : `<div class="sub">${a.kind === 'manual' ? 'Tap to mark done' : `${fmtNum(p.value)} / ${fmtNum(p.threshold)}`}</div>${a.kind === 'manual' ? '' : `<div class="bar thin"><i style="width:${(p.fraction * 100).toFixed(1)}%;background:var(--c-orange)"></i></div>`}`}</div>${ICONS.chevR.replace('class="icon"', 'class="icon chev" style="width:18px;height:18px"')}</button>`;
+  const groups = Game.achievementGroups(S.achievements, ctx);
+  const unlockedCount = S.achievements.filter(a => a.unlockedAt).length;
+  const day = iso => new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  // One row per series: the next step with its progress, and the tiers already won as small badges.
+  const row = g => {
+    const a = g.next || g.unlocked[g.unlocked.length - 1];
+    const p = g.progress;
+    const won = g.unlocked.length;
+    const ladder = won ? `<div class="tiers-won" aria-label="${won} unlocked">${won > 4 ? `<span>+${won - 4}</span>` : ''}${g.unlocked.slice(-4).map(u => `<span>${esc(String(u.kind === 'manual' ? '✓' : fmtNum(u.threshold)))}</span>`).join('')}</div>` : '';
+    let sub;
+    if (!g.next) sub = `<div class="sub">Unlocked ${esc(day(g.lastAt))}</div>`;
+    else if (a.kind === 'manual') sub = `<div class="sub">Tap to mark done</div>`;
+    else sub = `<div class="sub">${fmtNum(p.value)} / ${fmtNum(p.threshold)}${won ? ` · last unlocked ${esc(day(g.lastAt))}` : ''}</div><div class="bar thin"><i style="width:${(p.fraction * 100).toFixed(1)}%;background:var(--c-orange)"></i></div>`;
+    return `<button class="ach ${won ? 'on' : ''}" data-act="ach-open" data-id="${a.id}"><span class="ic">${esc(a.icon || '🏆')}${won > 1 ? `<i class="tierx">×${won}</i>` : ''}</span><div class="body"><div class="nm">${g.next && won ? 'Next: ' : ''}${esc(Game.achievementName(a))}</div>${sub}${ladder}</div>${ICONS.chevR.replace('class="icon"', 'class="icon chev" style="width:18px;height:18px"')}</button>`;
+  };
+  const going = groups.filter(g => g.next), finished = groups.filter(g => !g.next);
   app.innerHTML = `<div class="screen">
     <div class="nav" role="navigation" aria-label="Page"><a class="navbtn" href="#/skills" aria-label="Back">${ICONS.chevL}Skills</a><div class="spacer"></div><button class="navbtn" data-act="ach-new" aria-label="New achievement">${ICONS.plus}</button></div>
     <div role="main" class="content">
-      <div class="title-lg" style="color:var(--c-orange)"><span>Achievements</span><span class="count">${unlocked.length}</span></div>
-      ${unlocked.length ? `<div class="group-h first">Unlocked</div><div class="card">${unlocked.map(a => row(a)).join('')}</div>` : ''}
-      <div class="group-h ${unlocked.length ? '' : 'first'}">In progress</div>
-      <div class="card">${locked.length ? locked.map(x => row(x.a, x.p)).join('') : '<div class="empty">Everything unlocked. Add a new one with +.</div>'}</div>
+      <div class="title-lg" style="color:var(--c-orange)"><span>Achievements</span><span class="count">${unlockedCount}</span></div>
+      <div class="group-h first">In progress</div>
+      <div class="card">${going.length ? going.map(row).join('') : '<div class="empty">Everything unlocked. Add a new one with +.</div>'}</div>
+      ${finished.length ? `<div class="group-h">Done</div><div class="card">${finished.map(row).join('')}</div>` : ''}
+      <div class="note">Ladders keep going: each tier unlocked sets the next one higher.</div>
     </div></div>`;
 }
 
@@ -3766,7 +3825,10 @@ document.addEventListener('click', e => {
   switch (act) {
     case 'skip-gate': sessionStorage.setItem('skipGate', '1'); render(); break;
     // onboarding
-    case 'onboard-next': onboardStep = 'habits'; render(); break;
+    case 'onboard-next': onboardStep = 'goals'; render(); break;
+    case 'goal-toggle': { const k = t.dataset.id; if (goalPick.has(k)) goalPick.delete(k); else goalPick.add(k); render(); break; }
+    case 'onboard-goals': picker = newPicker(); preselectForGoals(picker); onboardStep = 'habits'; render(); break;
+    case 'onboard-goals-skip': goalPick = new Set(); picker = newPicker(); onboardStep = 'habits'; render(); break;
     case 'onboard-habits': { const n = createPickedHabits(picker || newPicker()); finishOnboarding(); if (n) toast(`Added ${n} daily habit${n === 1 ? '' : 's'}`); break; }
     case 'onboard-done': finishOnboarding(); break;
     case 'sugg-toggle': {

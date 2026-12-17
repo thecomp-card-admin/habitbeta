@@ -506,6 +506,19 @@ test('todayProgress: habits due today, open tasks for today, tasks done today', 
   assert.equal(p.done, 2);
   assert.deepEqual(p.open.map(i => i.id), ['h3', 't1'], 'half-done count habit stays open; habits before tasks');
 });
+group('Achievement ladders (1.4.5)');
+test('achievementGroups: one entry per series, next tier with progress, finished singles last', () => {
+  const st = mkState([habit('h', ALL)], [comp('h', '2026-12-15'), comp('h', '2026-12-16'), comp('h', '2026-12-17')]);
+  const ctx = G.achievementContext(st, D(2026, 12, 17));
+  const A = [ach({ id: 's1-t1', seriesId: 's1', tier: 1, threshold: 1, unlockedAt: '2026-12-15T10:00:00Z' }), ach({ id: 's1-t3', seriesId: 's1', tier: 3, threshold: 5 }),
+    ach({ id: 's1-t2', seriesId: 's1', tier: 2, threshold: 2, unlockedAt: '2026-12-16T10:00:00Z' }), ach({ id: 'm', seriesId: 'm', kind: 'manual', unlockedAt: '2026-12-01T10:00:00Z' }),
+    ach({ id: 's2-t1', seriesId: 's2', tier: 1, threshold: 100 })];
+  const g = G.achievementGroups(A, ctx);
+  assert.deepEqual(g.map(x => x.seriesId), ['s1', 's2', 'm'], 'closest to unlocking first, finished last');
+  assert.deepEqual(g[0].unlocked.map(a => a.id), ['s1-t1', 's1-t2']);
+  assert.equal(g[0].next.id, 's1-t3'); assert.equal(g[0].progress.value, 3); assert.equal(g[0].lastAt, '2026-12-16T10:00:00Z');
+  assert.equal(g[2].next, null);
+});
 test('dayKey: 3:59 AM belongs to yesterday on DST days too', () => {
   assert.equal(G.dayKey(D(2027, 3, 14, 3, 59), 4), '2027-03-13');
   assert.equal(G.dayKey(D(2026, 11, 1, 3, 59), 4), '2026-10-31');

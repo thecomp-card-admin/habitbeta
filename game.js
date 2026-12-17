@@ -932,6 +932,28 @@ var Game = (function () {
     return (a.tier || 1) > 1 ? `${name} (${a.threshold})` : name;
   }
 
+  // Achievements grouped by series (1.4.5): one entry per ladder instead of one row per tier.
+  // → [{ seriesId, unlocked: [tier records, oldest tier first], next: record | null, progress: achievementProgress(next) | null, lastAt }]
+  // Sorted: series with a next step first (closest to unlocking), then finished ones (newest unlock first).
+  function achievementGroups(achievements, ctx) {
+    const by = new Map();
+    for (const a of achievements || []) {
+      const k = String(a.seriesId || a.id);
+      if (!by.has(k)) by.set(k, []);
+      by.get(k).push(a);
+    }
+    const out = [];
+    for (const [seriesId, list] of by) {
+      const sorted = list.slice().sort((a, b) => (a.tier || 1) - (b.tier || 1) || (Number(a.threshold) || 0) - (Number(b.threshold) || 0));
+      const unlocked = sorted.filter(a => a.unlockedAt);
+      const next = sorted.find(a => !a.unlockedAt) || null;
+      const lastAt = unlocked.reduce((m, a) => (a.unlockedAt > m ? a.unlockedAt : m), '');
+      out.push({ seriesId, unlocked, next, progress: next && ctx ? achievementProgress(next, ctx) : null, lastAt });
+    }
+    const frac = g => (g.progress ? g.progress.fraction : 0);
+    return out.sort((a, b) => (!!b.next - !!a.next) || (a.next ? frac(b) - frac(a) : 0) || String(b.lastAt).localeCompare(String(a.lastAt)) || a.seriesId.localeCompare(b.seriesId));
+  }
+
   // ---------- quick entry ----------
   const matchCategory = matchByName;
   function validDay(y, m, d) {
@@ -1836,7 +1858,7 @@ var Game = (function () {
     // pages
     defaultPages, normalizePages, enabledPages, startPage,
     // achievements
-    nextThreshold, achievementContext, achievementProgress, checkAchievements, achievementName,
+    nextThreshold, achievementContext, achievementProgress, checkAchievements, achievementName, achievementGroups,
     // quick entry
     parseQuickEntry, matchCategory, parseDateToken, parseRepeatToken,
     // AI
