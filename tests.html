@@ -1107,6 +1107,143 @@ test('the per-record normalizers match what loading a whole backup does', () => 
   assert.deepEqual(ach, JSON.parse(JSON.stringify(s.achievements)));
 });
 
+// ---------- desk hub ----------
+group('Desk hub');
+// 2026-12-17 is a Thursday; its week starts Monday 2026-12-14.
+const DK = '2026-12-17';
+function deskState(items, completions) { return mkState(items, completions); }
+function deskSum(st, acks) { return G.deskSummary(st, G.indexCompletions(st.completions), G.xpTotals(st.completions), DK, '2026-12-17T15:00:00.000Z', acks); }
+test('summary: today\'s scheduled habits in order, with id, done, count/target and streak', () => {
+  const items = [habit('water', ALL, { text: 'Drink water', timesPerDay: 8, sortOrder: 2 }), habit('read', ALL, { text: 'Read 20 pages', sortOrder: 1 }),
+    habit('mon', [1], { sortOrder: 3 }), task('t1', { text: 'Secret task text' })];
+  const cs = [comp('water', DK), comp('water', DK), comp('water', DK), comp('read', '2026-12-15'), comp('read', '2026-12-16'), comp('read', DK)];
+  const s = deskSum(deskState(items, cs), []);
+  assert.equal(s.v, 1); assert.equal(s.kind, 'habits'); assert.equal(s.day, DK);
+  assert.deepEqual(s.h, [{ i: 'read', n: 'Read 20 pages', d: true, c: 1, t: 1, s: 3 }, { i: 'water', n: 'Drink water', d: false, c: 3, t: 8, s: 0 }]);
+  assert.equal(s.xp, 60); assert.equal(s.lvl, 1); assert.equal(s.into, 60); assert.equal(s.need, 100);
+  assert.ok(!JSON.stringify(s).includes('Secret task text'), 'task text never sent');
+});
+test('summary: names are capped at 60 characters, not shortened further (emoji-safe)', () => {
+  const long = '🏋️ ' + 'x'.repeat(80);
+  const s = deskSum(deskState([habit('h', ALL, { text: long })], []), []);
+  assert.equal(Array.from(s.h[0].n).length, 60);
+  assert.equal(s.h[0].n, Array.from(long).slice(0, 60).join(''));
+  const short = deskSum(deskState([habit('h', ALL, { text: 'Stretch for ten minutes after work' })], []), []);
+  assert.equal(short.h[0].n, 'Stretch for ten minutes after work');
+});
+test('summary: only items, completions and totals: no settings, notes or secrets', () => {
+  const st = deskState([habit('h', ALL, { notes: 'private note' })], []);
+  st.settings = Object.assign({}, st.settings, { apiKey: 'sk-ant-SECRET', coreValues: [{ name: 'Faith' }] });
+  const j = JSON.stringify(deskSum(st, []));
+  assert.ok(!/SECRET|private note|Faith|settings/.test(j));
+  assert.deepEqual(Object.keys(deskSum(st, [])), ['v', 'kind', 'day', 'at', 'lvl', 'into', 'need', 'xp', 'h', 'gym', 'acks']);
+});
+test('gym: Strength level, Lift streak and Lift check-ins this week', () => {
+  const lift = habit('lift', [1, 3, 4, 5], { text: ' Lift ', skillId: 'sk_strength' });
+  const cs = ['2026-12-10', '2026-12-11', '2026-12-15', DK].map(d => comp('lift', d, { skillId: 'sk_strength', xp: 50 })); // Thu, Fri, Mon(no: Tue), Thu
+  const s = deskSum(deskState([lift, habit('other', ALL, { text: 'Lifting log' })], cs), []);
+  assert.equal(s.gym.week, 2, 'Tue 15th and Thu 17th are this week');
+  assert.equal(s.gym.strength, G.levelFromXp(200).level);
+  // Scheduled Mon/Wed/Thu/Fri: 17 (Thu) done, 16 (Wed) missed → streak 1.
+  assert.equal(s.gym.liftStreak, 1);
+});
+test('gym: no Lift habit and no Strength skill → zeros', () => {
+  const st = mkState([habit('h', ALL)], [], { skills: [] });
+  assert.deepEqual(deskSum(st, []).gym, { strength: 0, liftStreak: 0, week: 0 });
+});
+test('findLiftHabit: exact name, any case, top-level habits only, first by order', () => {
+  const items = [task('lift', { text: 'Lift' }), habit('a', ALL, { text: 'Lifting', sortOrder: 0 }), habit('b', ALL, { text: 'LIFT', sortOrder: 5 }), habit('c', ALL, { text: 'lift', sortOrder: 2 }), habit('d', ALL, { text: 'Lift', parentId: 'b' })];
+  assert.equal(G.findLiftHabit(items).id, 'c');
+  assert.equal(G.findLiftHabit([habit('x', ALL, { text: 'Lifting' })]), null);
+});
+test('acks: kept in order, newest 50, bad ids dropped', () => {
+  const acks = Array.from({ length: 60 }, (_, i) => 'desk-' + i).concat(['bad id!']);
+  const s = deskSum(deskState([], []), acks);
+  assert.equal(s.acks.length, 50); assert.equal(s.acks[0], 'desk-10'); assert.equal(s.acks[49], 'desk-59');
+});
+test('body: 30 habits with 60-char names and 36-char ids stays under 3,000 bytes by dropping from the end', () => {
+  const items = Array.from({ length: 40 }, (_, i) => habit('00000000-0000-4000-8000-' + String(i).padStart(12, '0'), ALL, { text: ('Habit ' + i + ' ').padEnd(60, 'é'), sortOrder: i }));
+  const sum = deskSum(deskState(items, []), ['desk-a1b2c3d4e5f6']);
+  assert.equal(sum.h.length, 30, 'max 30 habits');
+  const fit = G.deskBody(sum);
+  assert.ok(fit.bytes < 3000, 'bytes ' + fit.bytes);
+  assert.equal(fit.bytes, new TextEncoder().encode(fit.body).length, 'utf8Length matches TextEncoder');
+  assert.ok(fit.dropped > 0);
+  const back = JSON.parse(fit.body);
+  assert.equal(back.h.length, 30 - fit.dropped);
+  assert.deepEqual(back.acks, ['desk-a1b2c3d4e5f6'], 'acks are never dropped while habits remain');
+  assert.equal(back.h[0].n.length, 60, 'names are not shortened to fit');
+});
+test('body: a small summary is sent whole', () => {
+  const fit = G.deskBody(deskSum(deskState([habit('h', ALL)], []), []));
+  assert.equal(fit.dropped, 0); assert.ok(fit.bytes < 500);
+});
+test('signature ignores send time and acks only', () => {
+  const st = deskState([habit('h', ALL)], []);
+  const a = deskSum(st, ['desk-1']), b = Object.assign({}, a, { at: 'later', acks: [] });
+  assert.equal(G.deskSignature(a), G.deskSignature(b));
+  st.completions.push(comp('h', DK));
+  assert.ok(G.deskSignature(deskSum(st, [])) !== G.deskSignature(a));
+});
+test('deskIdGen: command id first, then -1, -2 for sub-tasks', () => {
+  const g = G.deskIdGen('desk-abc'); assert.deepEqual([g(), g(), g()], ['desk-abc', 'desk-abc-1', 'desk-abc-2']);
+});
+test('a desk check through planComplete uses the command id as the completion id', () => {
+  const st = deskState([habit('h', ALL, { timesPerDay: 3 })], []);
+  const p = G.planComplete(st, 'h', D(2026, 12, 17, 9), { date: DK, idGen: G.deskIdGen('desk-ff01') });
+  assert.deepEqual(p.completions.map(c => c.id), ['desk-ff01']);
+  const parent = habit('p', ALL); const kid = habit('k', ALL, { parentId: 'p' });
+  const p2 = G.planComplete(deskState([parent, kid], []), 'p', D(2026, 12, 17, 9), { date: DK, idGen: G.deskIdGen('desk-ff02') });
+  assert.deepEqual(p2.completions.map(c => c.id).sort(), ['desk-ff02', 'desk-ff02-1']);
+});
+test('commands: today only, valid ops, not already applied, no repeats in one batch', () => {
+  const cmds = [
+    { v: 1, kind: 'habit_cmd', id: 'desk-01', item: 'h', op: 'check', day: DK, at: 1 },
+    { v: 1, kind: 'habit_cmd', id: 'desk-02', item: 'h', op: 'uncheck', day: '2026-12-16', at: 1 },
+    { v: 1, kind: 'habit_cmd', id: 'desk-03', item: 'h', op: 'delete', day: DK, at: 1 },
+    { v: 1, kind: 'habit_cmd', id: 'desk-04', item: 'h', op: 'check', day: DK, at: 1 },
+    { v: 1, kind: 'habit_cmd', id: 'desk-01', item: 'h', op: 'check', day: DK, at: 1 },
+    { v: 1, kind: 'habit_cmd', id: 'bad id', item: 'h', op: 'check', day: DK, at: 1 },
+    { v: 1, kind: 'other', id: 'desk-05', item: 'h', op: 'check', day: DK, at: 1 },
+    null
+  ];
+  const r = G.deskPlanCommands(cmds, DK, { 'desk-04': 123 });
+  assert.deepEqual(r.apply, [{ id: 'desk-01', item: 'h', op: 'check' }]);
+  assert.deepEqual(r.skipped.map(s => s.why), ['day', 'op', 'applied', 'applied', 'id', 'kind', 'shape']);
+  assert.deepEqual(G.deskPlanCommands(cmds, DK, { 'desk-01': 1, 'desk-04': 1 }).apply, [], 'a second poll applies nothing');
+  assert.deepEqual(G.deskPlanCommands('nope', DK, {}).apply, []);
+});
+test('events: credit today and earlier this week as cbe-<sessionId>; skip older weeks; track the highest rx', () => {
+  const ev = [
+    { sessionId: 'abc123', date: DK, day: 'Legs', rx: 1797487106 },
+    { sessionId: 'mon1', date: '2026-12-14', rx: 1797300000 },
+    { sessionId: 'old1', date: '2026-12-12', rx: 1797100000 },
+    { sessionId: 'future', date: '2026-12-18', rx: 1797500000 },
+    { sessionId: 'bad id', date: DK, rx: 5 },
+    { sessionId: 'norx', date: DK }
+  ];
+  const r = G.deskPlanEvents(ev, DK, 100);
+  assert.deepEqual(r.credit.map(c => c.completionId), ['cbe-abc123', 'cbe-mon1', 'cbe-norx']);
+  assert.equal(r.maxRx, 1797500000);
+  assert.equal(G.deskPlanEvents([], DK, 42).maxRx, 42);
+});
+test('applied ids are pruned after 48 h and capped', () => {
+  const now = 1797487106000;
+  const r = G.deskPruneApplied({ a: now - 1000, b: now - 49 * 3600000, c: now }, now);
+  assert.deepEqual(Object.keys(r).sort(), ['a', 'c']);
+  const many = {}; for (let i = 0; i < 600; i++) many['d' + i] = now - i;
+  assert.equal(Object.keys(G.deskPruneApplied(many, now)).length, 500);
+});
+test('hub address: https only, trailing slash kept, blank means off', () => {
+  assert.deepEqual(G.deskNormalizeUrl(''), { ok: true, url: '' });
+  assert.equal(G.deskNormalizeUrl(' https://hub.example.test:9443/a-b-c ').url, 'https://hub.example.test:9443/a-b-c/');
+  assert.equal(G.deskNormalizeUrl('https://hub.example.test/a/').url, 'https://hub.example.test/a/');
+  assert.equal(G.deskNormalizeUrl('http://hub.example.test/a/').ok, false);
+  assert.equal(G.deskNormalizeUrl('http://127.0.0.1:8766/t/').url, 'http://127.0.0.1:8766/t/', 'a test hub on this computer');
+  assert.equal(G.deskNormalizeUrl('not a url').ok, false);
+  assert.equal(G.deskNormalizeUrl('https://hub.example.test/a/?x=1').ok, false);
+});
+
 run();
 </script>
 </body>

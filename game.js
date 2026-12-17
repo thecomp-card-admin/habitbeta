@@ -1554,6 +1554,117 @@ var Game = (function () {
     return v;
   }
 
+  // ---------- desk hub (app 1.4) ----------
+  // Pure rules for the desk dashboard link (contract: brain handoff 2026-12-17 "Deskhub v2"). The app sends a small
+  // summary of today's habits; the desk sends back tap-to-check commands; CBE lift sessions credit the "Lift" habit.
+  // Only items, completions and totals are read here: never settings, secrets, the sync session or config.
+  const DESK = Object.freeze({ NAME_MAX: 60, HABITS_MAX: 30, BODY_MAX: 3000, ACKS_MAX: 50, APPLIED_KEEP_MS: 48 * 3600000, APPLIED_MAX: 500 });
+  const DESK_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
+  function utf8Length(s) {
+    let n = 0;
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      if (c < 0x80) n += 1; else if (c < 0x800) n += 2;
+      else if (c >= 0xD800 && c <= 0xDBFF && i + 1 < s.length) { n += 4; i++; } else n += 3;
+    }
+    return n;
+  }
+  const capChars = (s, max) => Array.from(String(s == null ? '' : s)).slice(0, max).join('');
+  // The habit CBE sessions credit: a top-level habit named "Lift" (any case, outer spaces ignored); first by order.
+  function findLiftHabit(items) {
+    return (items || []).filter(it => it && it.type === 'habit' && !it.parentId && String(it.text || '').trim().toLowerCase() === 'lift')
+      .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0))[0] || null;
+  }
+  // Gym block: Strength skill level, the Lift habit's current streak, Lift check-ins this week (Monday → today).
+  function deskGym(state, index, totals, todayKey) {
+    const skills = state.skills || [];
+    const lift = findLiftHabit(state.items);
+    const sk = skills.find(s => String(s.name || '').trim().toLowerCase() === 'strength') || (lift && lift.skillId ? skills.find(s => s.id === lift.skillId) : null);
+    const strength = sk ? levelFromXp((totals.bySkill || {})[sk.id] || 0).level : 0;
+    if (!lift) return { strength, liftStreak: 0, week: 0 };
+    const ws = weekStartKey(todayKey);
+    const week = completionsFor(index, lift.id).filter(c => c.dayKey >= ws && c.dayKey <= todayKey).length;
+    return { strength, liftStreak: streak(lift, index, todayKey).current, week };
+  }
+  // Summary payload (v1 + h[].i, gym, acks). Habits scheduled today, in app order, names capped at 60 characters.
+  function deskSummary(state, index, totals, todayKey, nowIso, acks) {
+    const ib = byId(state.items);
+    const h = state.items
+      .filter(i => i.type === 'habit' && !i.parentId && i.repeat && isScheduledOn(i, todayKey))
+      .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0)).slice(0, DESK.HABITS_MAX)
+      .map(i => { const s = doneState(i, ib, index, todayKey); return { i: String(i.id), n: capChars(i.text, DESK.NAME_MAX), d: s.done, c: s.count, t: s.target, s: streak(i, index, todayKey).current }; });
+    const L = levelFromXp(totals.overall);
+    return { v: 1, kind: 'habits', day: todayKey, at: nowIso, lvl: L.level, into: L.into, need: L.needed, xp: totals.overall, h,
+      gym: deskGym(state, index, totals, todayKey), acks: (acks || []).filter(a => DESK_ID_RE.test(String(a))).slice(-DESK.ACKS_MAX) };
+  }
+  // JSON body under the byte cap: drops habits from the end (never acks, never shortens names). → { body, dropped }
+  // Last resort (no habits left): the oldest acks wait for the next publish. → { body, summary (as sent), dropped, bytes }
+  function deskBody(summary, maxBytes) {
+    const max = maxBytes || DESK.BODY_MAX;
+    const s = Object.assign({}, summary, { h: summary.h.slice(), acks: (summary.acks || []).slice() });
+    let body = JSON.stringify(s), dropped = 0;
+    while (utf8Length(body) >= max && s.h.length) { s.h.pop(); dropped++; body = JSON.stringify(s); }
+    while (utf8Length(body) >= max && s.acks.length) { s.acks.shift(); body = JSON.stringify(s); }
+    return { body, summary: s, dropped, bytes: utf8Length(body) };
+  }
+  // What the desk would show, without the send time and acks: unchanged → no need to send again.
+  function deskSignature(summary) { const s = Object.assign({}, summary); delete s.at; delete s.acks; return JSON.stringify(s); }
+  // Deterministic completion ids: the first is the base (command id or cbe-<sessionId>), sub-tasks get -1, -2…
+  function deskIdGen(base) { let n = 0; return () => (n++ === 0 ? base : base + '-' + (n - 1)); }
+  // Which hub commands to apply now. → [{ id, item, op }] plus skipped reasons (for tests and diagnostics).
+  function deskPlanCommands(cmds, todayKey, applied) {
+    const out = [], skipped = [];
+    const seen = new Set();
+    for (const c of Array.isArray(cmds) ? cmds : []) {
+      if (!c || typeof c !== 'object') { skipped.push({ why: 'shape' }); continue; }
+      const id = String(c.id || '');
+      if (!DESK_ID_RE.test(id)) { skipped.push({ id, why: 'id' }); continue; }
+      if (c.kind !== undefined && c.kind !== 'habit_cmd') { skipped.push({ id, why: 'kind' }); continue; }
+      if (c.op !== 'check' && c.op !== 'uncheck') { skipped.push({ id, why: 'op' }); continue; }
+      if (c.day !== todayKey) { skipped.push({ id, why: 'day' }); continue; }
+      if ((applied && Object.prototype.hasOwnProperty.call(applied, id)) || seen.has(id)) { skipped.push({ id, why: 'applied' }); continue; }
+      if (typeof c.item !== 'string' || !c.item || c.item.length > 200) { skipped.push({ id, why: 'item' }); continue; }
+      seen.add(id);
+      out.push({ id, item: c.item, op: c.op });
+    }
+    return { apply: out, skipped };
+  }
+  // CBE sessions → Lift credits. Events on today or an earlier day this week (the app's own late check-off rule) count;
+  // older ones are skipped. → { credit: [{ completionId, date, rx }], maxRx }
+  function deskPlanEvents(events, todayKey, sinceRx) {
+    const credit = [];
+    let maxRx = Number(sinceRx) || 0;
+    for (const e of Array.isArray(events) ? events : []) {
+      if (!e || typeof e !== 'object') continue;
+      const rx = Number(e.rx);
+      if (Number.isFinite(rx) && rx > maxRx) maxRx = rx;
+      const sid = String(e.sessionId || '');
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(sid)) continue;
+      if (!isDayKey(e.date) || !canLogOn(e.date, todayKey)) continue;
+      credit.push({ completionId: 'cbe-' + sid, date: e.date, rx: Number.isFinite(rx) ? rx : 0 });
+    }
+    return { credit, maxRx };
+  }
+  // Applied command ids kept 48 h (commands expire after 24 h), newest 500 at most.
+  function deskPruneApplied(applied, nowMs) {
+    const entries = Object.entries(applied || {}).filter(([, t]) => Number(t) > nowMs - DESK.APPLIED_KEEP_MS)
+      .sort((a, b) => b[1] - a[1]).slice(0, DESK.APPLIED_MAX);
+    return Object.fromEntries(entries);
+  }
+  // Hub address as pasted: must be https (the app is served over https), kept with a trailing slash.
+  function deskNormalizeUrl(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return { ok: true, url: '' };
+    let u;
+    try { u = new URL(s); } catch (e) { return { ok: false, error: 'That isn’t a web address.' }; }
+    const local = u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1'); // test hubs on this computer
+    if (u.protocol !== 'https:' && !local) return { ok: false, error: 'The hub address must start with https://' };
+    if (u.search || u.hash) return { ok: false, error: 'Paste the hub address without ? or # parts.' };
+    let href = u.origin + u.pathname;
+    if (!href.endsWith('/')) href += '/';
+    return { ok: true, url: href };
+  }
+
   return {
     // config
     XP_BY_TIER, DEFAULT_TIER, LEVEL_BASE, LEVEL_EXP, TIER_LADDER, DAY_START_HOUR, TIER_RUBRIC, SCHEMA_VERSION, APP_ID,
@@ -1597,7 +1708,10 @@ var Game = (function () {
     normalizeState, upgradeToV2, stateVersion, buildBackup, validateBackup,
     // sync
     SYNC_STORES, SYNCED_SETTINGS, syncKey, splitSyncKey, syncedSettings, normalizeSyncedSettings, normalizeRecord,
-    syncStamp, syncNewer, decodeJwt, syncConfig, hasUserData, firstSyncPlan, mergePlan, mergeCoreValues, cleanForSync
+    syncStamp, syncNewer, decodeJwt, syncConfig, hasUserData, firstSyncPlan, mergePlan, mergeCoreValues, cleanForSync,
+    // desk hub
+    DESK, utf8Length, findLiftHabit, deskGym, deskSummary, deskBody, deskSignature, deskIdGen, deskPlanCommands, deskPlanEvents,
+    deskPruneApplied, deskNormalizeUrl
   };
 })();
 

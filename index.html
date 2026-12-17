@@ -508,7 +508,7 @@ body.has-newrem .toast, body.has-newrem .boost { bottom: calc(var(--sab) + 136px
 <script src="game.js"></script>
 <script>
 'use strict';
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.4.0';
 // 'stable' for the live app; 'beta' for the side-by-side test copy (own database, name, icon and cache).
 const CHANNEL = 'beta';
 const IS_BETA = CHANNEL === 'beta';
@@ -594,6 +594,7 @@ let writeQueue = Promise.resolve();
 function persist(ops, opts) {
   if (!(opts && opts.silent) && typeof Sync !== 'undefined') ops = ops.concat(Sync.track(ops));
   writeQueue = writeQueue.then(() => DB.write(ops)).catch(err => { console.error('persist failed', err); toast('Save failed: ' + (err && err.message || err)); });
+  if (typeof Desk !== 'undefined' && Desk && Desk.watches(ops)) Desk.queue(); // desk summary (debounced, sent after this write)
   return writeQueue;
 }
 
@@ -719,10 +720,18 @@ function toggleItem(id, anchor, date) {
     render();
     return;
   }
+  const n = completeItem(id, day, { anchor });
+  if (n === -1) lockedToast(day, tk);
+}
+// One check-off: plan, save, XP and achievements. opts.anchor: where the +XP floats from. opts.quiet: no animation
+// (desk commands, CBE credits). opts.idGen: deterministic completion ids. → completions added, or -1 when the day is locked.
+function completeItem(id, day, opts) {
+  opts = opts || {};
+  const anchor = opts.anchor;
   const before = TOTALS;
-  const plan = Game.planComplete(gameState(), id, new Date(), { date: day });
-  if (plan.blocked) { lockedToast(day, tk); return; }
-  if (!plan.completions.length) return;
+  const plan = Game.planComplete(gameState(), id, new Date(), Object.assign({ date: day }, opts.idGen ? { idGen: opts.idGen } : {}));
+  if (plan.blocked) return -1;
+  if (!plan.completions.length) return 0;
   const ops = [];
   for (const inf of plan.inferred) { // skill decided at check-off for items that had none
     const x = itemById(inf.itemId);
@@ -732,14 +741,17 @@ function toggleItem(id, anchor, date) {
   for (const c of plan.completions) ops.push({ store: 'completions', put: c });
   persist(ops);
   recompute();
-  for (const c of plan.completions) { sticky.add(c.itemId); justDone.add(c.itemId + '|' + c.dayKey); }
-  const rect = anchor && anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : null;
-  floatXp(rect, plan.completions.reduce((s, c) => s + c.xp, 0));
-  Boost.show(gainsBySkill(plan.completions), before, TOTALS, plan.late ? `Logged for ${Game.dayName(Game.weekdayOf(plan.dayKey))}` : null);
+  if (!opts.quiet) {
+    for (const c of plan.completions) { sticky.add(c.itemId); justDone.add(c.itemId + '|' + c.dayKey); }
+    const rect = anchor && anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : null;
+    floatXp(rect, plan.completions.reduce((s, c) => s + c.xp, 0));
+    Boost.show(gainsBySkill(plan.completions), before, TOTALS, plan.late ? `Logged for ${Game.dayName(Game.weekdayOf(plan.dayKey))}` : null);
+  }
   for (const ev of Game.diffLevels(before, TOTALS)) if (ev.scope === 'overall') FB.push(ev);
   runAchievementChecks();
   render();
   if (plan.inferred.length || plan.completions.some(c => !c.skillId)) SkillAI.schedule(800);
+  return plan.completions.length;
 }
 function lockedToast(day, tk) {
   if (day > tk) toast(`Opens ${Game.dayName(Game.weekdayOf(day))} — check it off then`);
@@ -2035,6 +2047,7 @@ async function renderSettings() {
         <div class="fld"><span class="l">Skills</span><span class="v">Always on</span></div>
       </div>
       <div class="note">Turning a page off only hides it. Your day lists, habits and reviews stay.</div>
+      ${deskSettingsHTML()}
       <div class="group-h">Backup</div>
       <div class="grp">
         <button class="fld tap" data-act="export" style="width:100%;text-align:left"><span class="l action">Export backup…</span><span class="v">${S.settings.lastBackupAt ? esc(relDate(S.settings.lastBackupAt)) : 'never'}</span></button>
@@ -2869,6 +2882,7 @@ const Sync = {
   },
   afterRemote(touched) {
     recompute();
+    if (touched && [...touched].some(k => k.startsWith('completions:') || k.startsWith('items:'))) Desk.queue(); // synced check-offs reach the desk too
     if (!booted || !S.settings.onboarded) return;
     const top = Sheet.top();
     if (!top) { softRender(); return; }
@@ -3058,6 +3072,202 @@ const Sync = {
     setInterval(() => { if (booted && document.visibilityState === 'visible') this.run(); }, 60000);
   }
 };
+
+// ---------- desk hub link (app 1.4) ----------
+// Sends a small summary of today's habits to the desk hub (Echo Show dashboard), applies check-offs tapped on the
+// desk, and credits "Lift" for CBE lift sessions. Off until a Hub URL and app key are saved in Settings → Linked apps.
+// The URL holds a secret path and the key is a credential: both live only in this device's secrets store. They are never
+// synced, exported, logged or shown (not even in toasts). Every hub call is try/catch: a missing hub never breaks a
+// check-off. Payload: Game.deskSummary (items, completions and totals only). `var` so persist() can test for it early.
+var Desk = {
+  cfg: null,  // { id:'deskHub', url, key }
+  st: null,   // { id:'deskState', rx, applied: { cmdId: ms }, acks: [cmdId], sig, okAt, err }
+  t: 0, busy: false, again: false, passing: false,
+  DEBOUNCE_MS: 1500, TIMEOUT_MS: 15000,
+  STORES: new Set(['items', 'completions']),
+  blankState() { return { id: 'deskState', rx: 0, applied: {}, acks: [], sig: null, okAt: null, err: null }; },
+  load(secrets) {
+    const c = secrets.find(s => s.id === 'deskHub');
+    this.cfg = c && typeof c.url === 'string' && typeof c.key === 'string' ? { id: 'deskHub', url: c.url, key: c.key } : null;
+    const st = secrets.find(s => s.id === 'deskState');
+    this.st = Object.assign(this.blankState(), st || {});
+    if (!this.st.applied || typeof this.st.applied !== 'object') this.st.applied = {};
+    if (!Array.isArray(this.st.acks)) this.st.acks = [];
+  },
+  on() { return !!(this.cfg && this.cfg.url && this.cfg.key); },
+  saveState() {
+    const st = Object.assign({}, this.st, { applied: Object.assign({}, this.st.applied), acks: this.st.acks.slice() });
+    return persist([{ store: 'secrets', put: st }], { silent: true });
+  },
+  // Settings → Linked apps. A blank field keeps what's saved; unlink() clears both. A new hub address starts fresh.
+  async setLink(rawUrl, rawKey) {
+    const u = Game.deskNormalizeUrl(rawUrl);
+    if (!u.ok) return u;
+    const key = String(rawKey || '').trim();
+    if (key && !/^[\x21-\x7e]{8,256}$/.test(key)) return { ok: false, error: 'That app key doesn’t look right (8–256 characters, no spaces).' };
+    const prev = this.cfg || { id: 'deskHub', url: '', key: '' };
+    const next = { id: 'deskHub', url: u.url || prev.url, key: key || prev.key };
+    if (!next.url && !next.key) return { ok: true, changed: false };
+    const ops = [{ store: 'secrets', put: Object.assign({}, next) }];
+    if (next.url !== prev.url) { this.st = this.blankState(); ops.push({ store: 'secrets', put: this.blankState() }); }
+    this.cfg = next;
+    await persist(ops, { silent: true });
+    return { ok: true, changed: true };
+  },
+  async unlink() {
+    clearTimeout(this.t);
+    this.cfg = null; this.st = this.blankState();
+    await persist([{ store: 'secrets', del: 'deskHub' }, { store: 'secrets', del: 'deskState' }], { silent: true });
+  },
+  // Called by persist() for item/completion writes (local check-offs and check-offs that arrive through sync).
+  watches(ops) { return ops.some(o => this.STORES.has(o.store)); },
+  queue(ms) {
+    if (!this.on() || !booted) return;
+    clearTimeout(this.t);
+    this.t = setTimeout(() => { this.t = 0; this.send(); }, ms === undefined ? this.DEBOUNCE_MS : ms);
+  },
+  flush() { if (this.t && this.on()) { clearTimeout(this.t); this.t = 0; this.send({ keepalive: true }); } },
+  async call(method, path, body, opts) {
+    const headers = { 'X-Desk-Key': this.cfg.key };
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    const r = await fetchT(this.cfg.url + path, {
+      method, headers, body, mode: 'cors', cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', keepalive: !!(opts && opts.keepalive)
+    }, this.TIMEOUT_MS);
+    let json = null;
+    if (r.ok) { try { json = await r.json(); } catch (e) { json = null; } }
+    return { ok: r.ok, status: r.status, json };
+  },
+  summary() { return Game.deskSummary(gameState(), IDX, TOTALS, todayKey(), new Date().toISOString(), this.st.acks); },
+  // Publish if what the desk would show changed, or acks are waiting. Runs after pending saves (persist) finish.
+  async send(opts) {
+    if (!this.on()) return false;
+    if (this.busy) { this.again = true; return false; }
+    this.busy = true;
+    try {
+      await writeQueue;
+      const sum = this.summary();
+      const sig = Game.deskSignature(sum);
+      if (!(opts && opts.force) && sig === this.st.sig && !sum.acks.length) return true;
+      const fit = Game.deskBody(sum);
+      const sent = new Set(fit.summary.acks);
+      let r = null;
+      try { r = await this.call('POST', 'api/in/habits', fit.body, opts); } catch (e) { r = null; }
+      if (r && r.ok) {
+        this.st.acks = this.st.acks.filter(a => !sent.has(a));
+        this.st.sig = fit.dropped ? null : sig; // a trimmed summary is resent whole once it fits
+        this.st.okAt = Date.now(); this.st.err = null;
+      } else {
+        this.st.err = !r ? 'offline' : r.status === 404 || r.status === 401 || r.status === 403 ? 'key' : r.status === 400 ? 'payload' : 'server';
+        if (r) console.warn('desk: hub answered', r.status);
+      }
+      await this.saveState();
+      return !!(r && r.ok);
+    } catch (e) {
+      console.warn('desk: publish skipped');
+      return false;
+    } finally {
+      this.busy = false;
+      if (this.again) { this.again = false; this.queue(); }
+    }
+  },
+  // On launch and when the app comes to the foreground: sync first (so other devices' check-offs are here), then desk
+  // commands, then CBE lift sessions, then publish (with acks).
+  async pass(opts) {
+    if (!this.on() || !booted || this.passing) return;
+    this.passing = true;
+    try {
+      if (Sync.active()) { try { await Promise.race([Sync.run(), new Promise(r => setTimeout(r, 8000))]); } catch (e) { /* sync reports its own errors */ } }
+      const done = [];
+      try { done.push(...await this.pullCommands()); } catch (e) { console.warn('desk: commands skipped'); }
+      try { done.push(...await this.pullEvents()); } catch (e) { console.warn('desk: lift sessions skipped'); }
+      if (done.length) { render(); toast(done.length === 1 ? done[0] : `Desk: ${done.length} updates`); }
+      await this.send(opts);
+    } finally { this.passing = false; }
+  },
+  async pullCommands() {
+    const r = await this.call('GET', 'api/app/cmds');
+    if (!r.ok || !r.json || !Array.isArray(r.json.cmds)) { if (!r.ok) this.st.err = r.status === 404 ? 'key' : 'server'; return []; }
+    const tk = todayKey(), now = Date.now();
+    this.st.applied = Game.deskPruneApplied(this.st.applied, now);
+    const plan = Game.deskPlanCommands(r.json.cmds, tk, this.st.applied);
+    const notes = [];
+    for (const c of plan.apply) {
+      let res;
+      try { res = applyDeskCommand(c, tk); } catch (e) { console.warn('desk: a command failed; it will be retried'); continue; }
+      this.st.applied[c.id] = now;
+      this.st.acks.push(c.id);
+      if (res && res.note) notes.push(res.note);
+    }
+    if (this.st.acks.length > Game.DESK.ACKS_MAX * 4) this.st.acks = this.st.acks.slice(-Game.DESK.ACKS_MAX * 4);
+    if (plan.apply.length) await this.saveState();
+    return notes;
+  },
+  async pullEvents() {
+    const since = Number(this.st.rx) > 0 ? '?since=' + encodeURIComponent(String(Math.floor(this.st.rx))) : '';
+    const r = await this.call('GET', 'api/app/events' + since);
+    if (!r.ok || !r.json || !Array.isArray(r.json.events)) return [];
+    const plan = Game.deskPlanEvents(r.json.events, todayKey(), this.st.rx);
+    const lift = Game.findLiftHabit(S.items);
+    const notes = [];
+    if (lift) {
+      for (const c of plan.credit) {
+        if (S.completions.some(x => x.id === c.completionId)) continue; // this device or another already credited it
+        const n = completeItem(lift.id, c.date, { idGen: Game.deskIdGen(c.completionId), quiet: true });
+        if (n) notes.push(c.date === todayKey() ? `Lift credited from CBE` : `Lift credited for ${Game.dayName(Game.weekdayOf(c.date))}`);
+      }
+      // Without a Lift habit the cursor stays put, so this week's sessions still count once one is added.
+      if (plan.maxRx > (Number(this.st.rx) || 0)) { this.st.rx = plan.maxRx; await this.saveState(); }
+    }
+    return notes;
+  },
+  statusText() {
+    if (!this.cfg || (!this.cfg.url && !this.cfg.key)) return 'Off';
+    if (!this.cfg.url) return 'Needs the hub URL';
+    if (!this.cfg.key) return 'Needs the app key';
+    if (this.st.err === 'key') return 'Key not accepted';
+    if (this.st.err === 'payload') return 'Hub refused the summary';
+    if (this.st.err) return 'Hub didn’t answer · will retry';
+    if (this.st.okAt) return 'Sent ' + new Date(this.st.okAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    return 'Linked';
+  }
+};
+// A tap-to-check command from the desk, applied like a tap in the app (check = one check-in for count habits).
+// The command id becomes the completion id, so two devices applying it write one synced record.
+function applyDeskCommand(cmd, tk) {
+  const it = itemById(cmd.item);
+  if (!it || it.parentId || it.type !== 'habit') return { result: 'missing' };
+  if (cmd.op === 'check') {
+    if (S.completions.some(x => x.id === cmd.id)) return { result: 'already' }; // another device applied it; sync brought it here
+    if (Game.isDone(it, Game.byId(S.items), IDX, tk)) return { result: 'already' };
+    const n = completeItem(it.id, tk, { idGen: Game.deskIdGen(cmd.id), quiet: true });
+    return { result: n ? 'checked' : 'none', note: n ? `Desk: checked ${it.text}` : null };
+  }
+  const plan = Game.planUncomplete(gameState(), it.id, new Date(), { date: tk });
+  if (!plan.removeCompletionIds.length) return { result: 'already' };
+  removeCompletions(plan.removeCompletionIds);
+  return { result: 'unchecked', note: `Desk: unchecked ${it.text}` };
+}
+function deskSettingsHTML() {
+  const on = Desk.on(), has = !!Desk.cfg;
+  return `<div class="group-h">Linked apps</div>
+    <div class="grp">
+      <div class="fld"><span class="l">Hub URL</span><input type="password" id="hub-url" placeholder="${has && Desk.cfg.url ? 'Saved' : 'https://…'}" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Hub URL"></div>
+      <div class="fld"><span class="l">App key</span><input type="password" id="hub-key" placeholder="${has && Desk.cfg.key ? 'Saved' : 'Habits key'}" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="App key"></div>
+      <button class="fld tap" data-act="hub-save" style="width:100%;text-align:left"><span class="l action">Save link</span><span class="v" id="hubstatus">${esc(Desk.statusText())}</span></button>
+      ${on ? `<button class="fld tap" data-act="hub-send" style="width:100%;text-align:left"><span class="l action">Send to desk now</span></button>` : ''}
+      ${has ? `<button class="fld tap" data-act="hub-unlink" style="width:100%;text-align:left"><span class="l danger">Unlink desk</span></button>` : ''}
+    </div>
+    <div class="note">Desk hub: sends today’s habits, your level and Lift streak, picks up check-offs you tap on the desk, and credits Lift for CBE sessions. The URL and key stay on this device only: never synced, exported or shown. Leave both blank to keep it off.</div>`;
+}
+async function saveDeskLink() {
+  const u = $('#hub-url'), k = $('#hub-key');
+  const res = await Desk.setLink(u ? u.value : '', k ? k.value : '');
+  if (!res.ok) { toast(res.error); return; }
+  if (u) u.value = ''; if (k) k.value = '';
+  if (res.changed) toast(Desk.on() ? 'Desk linked on this device' : 'Saved. Add the other field to link the desk');
+  render();
+  if (Desk.on()) Desk.pass({ force: true }).then(() => { const el = $('#hubstatus'); if (el) el.textContent = Desk.statusText(); });
+}
 
 // ----- sync UI -----
 function syncSettingsHTML() {
@@ -3486,6 +3696,9 @@ document.addEventListener('click', e => {
     case 'erase': eraseAll(); break;
     case 'key-save': saveApiKey($('#apikey').value); break;
     case 'key-clear': clearApiKey(); break;
+    case 'hub-save': saveDeskLink(); break;
+    case 'hub-send': Desk.pass({ force: true }).then(() => { const el = $('#hubstatus'); if (el) el.textContent = Desk.statusText(); }); break;
+    case 'hub-unlink': if (confirm('Unlink the desk on this device? The desk stops getting updates from here.')) Desk.unlink().then(() => { toast('Desk unlinked'); render(); }); break;
     case 'copy-prompt': copyPastePrompt(); break;
     // sync
     case 'sync-signin': if (Sync.cfg) Sheet.push(syncSignInSheet()); break;
@@ -3527,10 +3740,10 @@ window.addEventListener('focusin', () => { setTimeout(() => window.scrollTo(0, 0
 let lastTk = null;
 setInterval(() => { if (!booted) return; const tk = todayKey(); if (tk !== lastTk) { lastTk = tk; softRender(); } }, 60000);
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden') { flushReviewSave(); if (booted) Sync.flushNow(); }
-  if (document.visibilityState === 'visible' && booted) { softRender(); SkillAI.schedule(1500); Sync.retryMs = 0; Sync.run(); }
+  if (document.visibilityState === 'hidden') { flushReviewSave(); if (booted) { Sync.flushNow(); Desk.flush(); } }
+  if (document.visibilityState === 'visible' && booted) { softRender(); SkillAI.schedule(1500); Sync.retryMs = 0; Sync.run(); Desk.pass(); }
 });
-window.addEventListener('online', () => { if (booted) { SkillAI.schedule(1000); Sync.retryMs = 0; Sync.run(); } });
+window.addEventListener('online', () => { if (booted) { SkillAI.schedule(1000); Sync.retryMs = 0; Sync.run(); if (Desk.st && Desk.st.err) Desk.queue(0); } });
 window.addEventListener('offline', () => { if (booted && Sync.active()) Sync.setStatus('offline'); });
 
 // ---------- service worker (offline + update toast) ----------
@@ -3588,6 +3801,7 @@ async function boot() {
   }
   const key = secrets.find(s => s.id === 'anthropicKey'); S.apiKey = key ? key.value : null;
   Sync.load(secrets, syncmeta);
+  Desk.load(secrets);
   recompute();
   lastTk = todayKey();
   lastRoot = Game.startPage(S.settings);
@@ -3600,6 +3814,7 @@ async function boot() {
   }
   SkillAI.schedule(migratedFrom ? 2500 : 1500);
   Sync.start();
+  Desk.pass();
 }
 boot().catch(err => { console.error(err); app.innerHTML = `<div class="screen"><div class="intro"><h1>Couldn't start</h1><p>${esc(err && err.message || err)}</p><p>If this keeps happening, the browser may be blocking storage (private mode?).</p></div></div>`; });
 </script>

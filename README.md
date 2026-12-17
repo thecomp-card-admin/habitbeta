@@ -1,4 +1,4 @@
-# Habit & Task Tracker (v1.3)
+# Habit & Task Tracker (v1.4)
 
 Reminders-style tasks and habits with a light game layer. A **Planner** lays your lists out like Reminders widgets, day lists ("Monday", "Sat + Sun") fill with your habits on their own, every check-off boosts a **skill** (Strength, Clarity, Learning…), and a **Review** page holds your yearly Annual Review and Integrity Report with the numbers filled in. Plain HTML/CSS/JS, no build step. Everything works offline on the device; **sign in to sync** (1.3) and the same data follows you to your iPhone, Mac and Windows PC through your own free Supabase project. See `SPEC.md` for the rules and data model.
 
@@ -123,6 +123,9 @@ Photo capture: camera button (Planner, Lists, a list's New Item row, or New Remi
 ### Capture from another device or account (Paste from Claude)
 
 Settings → AI → **Copy Claude prompt** (it includes your lists and skills), paste it into a Claude Project's instructions or a chat with the card photo, copy the JSON block Claude returns, then in the app tap camera → **Paste from Claude**. Re-copy the prompt after adding or renaming lists or skills.
+
+## 6b. Desk hub (Echo Show dashboard), optional
+Settings → **Linked apps**: paste the **Hub URL** (the full address including its secret path) and the **Habits app key** (from the hub), then **Save link**. The app then sends today's habits, level and Lift streak to the desk, applies check-offs you tap on the desk the next time you open the app, and credits **Lift** for sessions saved in the CBE app. Both values stay on this device only: never synced, exported or shown, and never in `config.js` (this repo is public). Set it up on each device you want linked. **Unlink desk** removes them. Tests: `python3 tests/run_unit.py .` and `python3 tests/desk_integration.py .` (local mock hub).
 
 ## 7. Back up and restore
 
