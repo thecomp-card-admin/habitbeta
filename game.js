@@ -1701,6 +1701,41 @@ var Game = (function () {
   function rankUp(fromLevel, toLevel) {
     const a = rankFor(fromLevel), b = rankFor(toLevel);
     return b.level > a.level ? b : null;
+  // ---------- weekly recap (1.3.6) ----------
+  // How a finished week went (Monday → Sunday starting at weekStart). A habit counts from the day it was made.
+  // → { weekStart, slots, hits, pct, xp, perfectDays, scheduledDays, best: { itemId, text, hits, slots } | null, habits }
+  function weekRecap(state, weekStart, dayStartHour) {
+    const days = WEEK_ORDER.map((_, i) => addDays(weekStart, i));
+    const end = days[6];
+    const index = indexCompletions(state.completions || []);
+    const ib = byId(state.items || []);
+    const habits = (state.items || []).filter(i => i.type === 'habit' && !i.parentId && i.repeat);
+    const made = h => (h.createdAt && Number.isFinite(Date.parse(h.createdAt))) ? dayKey(h.createdAt, dayStartHour) : null;
+    let slots = 0, hits = 0, perfectDays = 0, scheduledDays = 0, best = null;
+    const per = new Map();
+    for (const d of days) {
+      let due = 0, done = 0;
+      for (const h of habits) {
+        const m = made(h);
+        if ((m && d < m) || !isScheduledOn(h, d)) continue;
+        due++;
+        const ok = doneState(h, ib, index, d).done;
+        if (ok) done++;
+        const r = per.get(h.id) || { itemId: h.id, text: String(h.text || ''), hits: 0, slots: 0, order: h.sortOrder || 0 };
+        r.slots++; if (ok) r.hits++;
+        per.set(h.id, r);
+      }
+      slots += due; hits += done;
+      if (due) { scheduledDays++; if (done === due) perfectDays++; }
+    }
+    for (const r of per.values()) {
+      if (!r.hits) continue;
+      if (!best || r.hits / r.slots > best.hits / best.slots || (r.hits / r.slots === best.hits / best.slots && (r.hits > best.hits || (r.hits === best.hits && r.order < best.order)))) best = r;
+    }
+    let xp = 0;
+    for (const c of state.completions || []) if (c.dayKey >= weekStart && c.dayKey <= end) xp += Number(c.xp) || 0;
+    return { weekStart, weekEnd: end, slots, hits, pct: slots ? Math.round(hits / slots * 100) : 0, xp, perfectDays, scheduledDays,
+      best: best ? { itemId: best.itemId, text: best.text, hits: best.hits, slots: best.slots } : null, habits: per.size };
   }
 
   return {
@@ -1722,6 +1757,7 @@ var Game = (function () {
     DAY_LIST_PRESETS, dayListPreset,
     // habits
     duplicateHabitGroups, planMergeHabits, HABIT_SUGGESTIONS, habitSuggestions, HABIT_SORTS, sortHabits,
+    duplicateHabitGroups, planMergeHabits, HABIT_SUGGESTIONS, habitSuggestions, weekRecap,
     // skills
     inferSkill, resolveSkill, matchByName, normWords, keywordForms,
     // completions

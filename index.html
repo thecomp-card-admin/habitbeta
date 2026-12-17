@@ -391,6 +391,13 @@ a { color: var(--tint); text-decoration: none; }
 .infocard { background: var(--card); border-radius: var(--radius); padding: 14px 16px; margin-bottom: 14px; }
 .infocard .h { font-weight: 700; margin-bottom: 4px; }
 .infocard p { margin: 0 0 10px; color: var(--text2); font-size: 15px; line-height: 1.35; }
+.recap-top { display: flex; align-items: center; } .recap-top .h { flex: 1; }
+.recap-x { width: 32px; height: 32px; color: var(--text2); margin: -6px -8px 0 0; }
+.recap-stats { display: flex; gap: 8px; margin: 8px 0 10px; }
+.recap-stats > div { flex: 1; background: var(--fill); border-radius: 10px; padding: 8px 10px; }
+.recap-stats b { display: block; font-size: 20px; font-weight: 800; }
+.recap-stats span { color: var(--text2); font-size: 12px; }
+.recap p { margin: 0; } .recap p b { color: var(--text); }
 .infocard .acts { display: flex; flex-wrap: wrap; gap: 8px; }
 .infocard .acts button { background: var(--fill); color: var(--tint); font-weight: 600; font-size: 15px; border-radius: 10px; padding: 9px 12px; min-height: 40px; }
 .infocard .acts button.primary { background: var(--tint); color: #fff; }
@@ -1335,6 +1342,22 @@ function plannerEditSheet() {
   };
 }
 // ---------- habits tab ----------
+// Last week's recap, shown Monday to Wednesday until dismissed (dismissal is kept on this device only).
+function weekRecapHTML(tk) {
+  const pos = (Game.weekdayOf(tk) - Game.WEEK_START + 7) % 7;
+  if (pos > 2) return '';
+  const lastStart = Game.addDays(Game.weekStartKey(tk), -7);
+  if (S.settings.recapDismissed === lastStart) return '';
+  const r = Game.weekRecap(gameState(), lastStart, S.settings.dayStartHour);
+  if (!r.slots) return '';
+  const f = k => Game.parseDay(k).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const line = r.pct >= 90 ? 'Huge week.' : r.pct >= 70 ? 'Solid week.' : r.pct >= 40 ? 'Some reps in. Build on it.' : 'New week, clean slate.';
+  return `<div class="infocard recap" role="region" aria-label="Last week recap">
+    <div class="recap-top"><div class="h">Last week · ${esc(f(r.weekStart))} – ${esc(f(r.weekEnd))}</div><button class="recap-x" data-act="recap-dismiss" data-v="${lastStart}" aria-label="Hide last week's recap">${ICONS.close}</button></div>
+    <div class="recap-stats"><div><b>${r.pct}%</b><span>${fmtNum(r.hits)}/${fmtNum(r.slots)} done</span></div><div><b>+${fmtNum(r.xp)}</b><span>XP</span></div><div><b>${r.perfectDays}</b><span>perfect day${r.perfectDays === 1 ? '' : 's'}</span></div></div>
+    <p>${esc(line)}${r.best ? ` Best: <b>${esc(r.best.text)}</b> ${r.best.hits}/${r.best.slots}.` : ''}</p>
+  </div>`;
+}
 function weekStripHTML(it, tk, ib) {
   const sk = skillById(it.skillId);
   const color = sk ? skColor(sk) : 'var(--tint)';
@@ -1376,6 +1399,7 @@ function renderHabits() {
       <div class="title-lg"><span>Habits</span><span class="count">${dueToday}</span></div>
       <div class="wkline">${habits.length ? `${dueToday ? `${dueToday} left today` : 'All done for today'} · this week ${esc(weekRangeLabel(tk))}` : 'Habits repeat on the days you choose and fill your day lists.'}</div>
       ${sortBar}
+      ${habits.length ? weekRecapHTML(tk) : ''}
       ${duplicateCardsHTML()}
       ${habits.map(h => habitCardHTML(h, tk, ib)).join('')}
       ${habits.length ? `<div class="note" style="margin:6px 0 0;padding:0 4px">Tap an earlier day this week to log it late. It counts for that day’s streak.</div>` : `<div class="infocard"><div class="h">What daily habits make you better?</div><p>Pick a few suggestions or make your own. Daily habits show up in every day list on the Planner.</p><div class="acts"><button class="primary" data-act="habit-suggest">Pick habits</button><button data-act="habit-new">New Habit</button></div></div>`}
@@ -3649,6 +3673,7 @@ document.addEventListener('click', e => {
     // habits
     case 'habit-new': Sheet.push(habitSheet()); break;
     case 'habit-sort': if (Game.HABIT_SORTS.includes(t.dataset.v)) { saveSettings({ habitSort: t.dataset.v }); render(); } break; // this device only (not in SYNCED_SETTINGS)
+    case 'recap-dismiss': saveSettings({ recapDismissed: t.dataset.v }); render(); break; // this device only (not in SYNCED_SETTINGS)
     case 'habit-suggest': Sheet.push(suggestSheet()); break;
     case 'merge-habits': mergePrompt(t.dataset.key); break;
     case 'h-kind': { const s = Sheet.top(); s.flush(); s.draft.kind = t.dataset.v; Sheet.rerender(); break; }
