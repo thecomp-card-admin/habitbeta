@@ -1107,6 +1107,27 @@ test('the per-record normalizers match what loading a whole backup does', () => 
   assert.deepEqual(ach, JSON.parse(JSON.stringify(s.achievements)));
 });
 
+group('Weekly recap');
+test('weekRecap: check-ins, percent, XP, perfect days and best habit for a Monday–Sunday week', () => {
+  const ws = '2026-12-07';
+  const items = [habit('r', ALL, { text: 'Read', sortOrder: 1, createdAt: '2026-11-01T12:00:00.000Z' }), habit('l', [1, 3, 5], { text: 'Lift', sortOrder: 2, createdAt: '2026-11-01T12:00:00.000Z' }),
+    habit('n', ALL, { text: 'New one', sortOrder: 3, createdAt: '2026-12-12T15:00:00.000Z' }), task('t', { text: 'task' })];
+  const cs = ['2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11', '2026-12-12', '2026-12-13'].map(d => comp('r', d, { xp: 10 }))
+    .concat(['2026-12-07', '2026-12-09'].map(d => comp('l', d, { xp: 50 })), [comp('n', '2026-12-13', { xp: 10 }), comp('t', '2026-12-10', { kind: 'task', xp: 25 }), comp('r', '2026-12-14', { xp: 10 })]);
+  const r = G.weekRecap(mkState(items, cs), ws, 4);
+  assert.equal(r.slots, 7 + 3 + 2, 'New one counts only from Saturday 12th');
+  assert.equal(r.hits, 7 + 2 + 1);
+  assert.equal(r.pct, 83);
+  assert.equal(r.xp, 70 + 100 + 10 + 25, 'all completions that week, tasks too; Monday 14th excluded');
+  assert.equal(r.perfectDays, 5, 'Mon Tue Wed Thu Sun perfect; Fri (lift missed) and Sat (New one missed) not');
+  assert.deepEqual(r.best, { itemId: 'r', text: 'Read', hits: 7, slots: 7 });
+  assert.equal(r.weekEnd, '2026-12-13');
+});
+test('weekRecap: no habits or nothing scheduled → zero slots, no best', () => {
+  const r = G.weekRecap(mkState([task('t')], []), '2026-12-07', 4);
+  assert.equal(r.slots, 0); assert.equal(r.pct, 0); assert.equal(r.best, null);
+});
+
 run();
 </script>
 </body>
