@@ -1554,6 +1554,27 @@ var Game = (function () {
     return v;
   }
 
+  // ---------- ranks (1.3.4) ----------
+  // A title for the overall level, sports-career style. Display only: nothing is stored, so old data just gets a rank.
+  const RANKS = Object.freeze([
+    { level: 1, title: 'Rookie', icon: '🧢' }, { level: 5, title: 'Regular', icon: '👟' }, { level: 10, title: 'Grinder', icon: '⚙️' },
+    { level: 15, title: 'Pro', icon: '🎽' }, { level: 20, title: 'All-Star', icon: '⭐' }, { level: 30, title: 'Veteran', icon: '🎖️' },
+    { level: 40, title: 'MVP', icon: '🏅' }, { level: 50, title: 'Hall of Famer', icon: '🏛️' }, { level: 75, title: 'Legend', icon: '👑' },
+    { level: 100, title: 'GOAT', icon: '🐐' }
+  ]);
+  // → { title, icon, level (where this rank starts), next: { title, icon, level } | null }
+  function rankFor(level) {
+    const L = Math.max(1, Math.floor(Number(level) || 1));
+    let i = 0;
+    while (i + 1 < RANKS.length && RANKS[i + 1].level <= L) i++;
+    return Object.assign({}, RANKS[i], { next: RANKS[i + 1] ? Object.assign({}, RANKS[i + 1]) : null });
+  }
+  // The rank reached between two overall levels, or null (a jump over several ranks reports the highest).
+  function rankUp(fromLevel, toLevel) {
+    const a = rankFor(fromLevel), b = rankFor(toLevel);
+    return b.level > a.level ? b : null;
+  }
+
   return {
     // config
     XP_BY_TIER, DEFAULT_TIER, LEVEL_BASE, LEVEL_EXP, TIER_LADDER, DAY_START_HOUR, TIER_RUBRIC, SCHEMA_VERSION, APP_ID,
@@ -1562,7 +1583,7 @@ var Game = (function () {
     // ids
     newId,
     // xp / levels
-    clampTier, xpForTier, xpForLevel, levelFromXp, xpToReachLevel, xpTotals, levelSnapshot, diffLevels,
+    clampTier, xpForTier, xpForLevel, levelFromXp, xpToReachLevel, xpTotals, levelSnapshot, diffLevels, RANKS, rankFor, rankUp,
     // days and weeks
     dayKey, parseDay, isDayKey, addDays, weekdayOf, daysBetween, dueStatus,
     weekStartKey, weekDates, dateInWeek, sortWeekdays, canLogOn, dayName,
