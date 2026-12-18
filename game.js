@@ -1855,7 +1855,7 @@ var Game = (function () {
 
   return {
     // release (1.5.0): index.html checks it against APP_VERSION, so a stale cached game.js is caught at launch
-    RELEASE: '1.5.0',
+    RELEASE: '1.5.1',
     // config
     XP_BY_TIER, DEFAULT_TIER, LEVEL_BASE, LEVEL_EXP, TIER_LADDER, DAY_START_HOUR, TIER_RUBRIC, SCHEMA_VERSION, APP_ID,
     DEFAULT_MODEL, MODEL_PRESETS, WEEKDAYS, DAY_NAMES, ALL_DAYS, WEEK_START, WEEK_ORDER, PAGES, OPTIONAL_PAGES, MONTHS, MONTHS_FULL,
