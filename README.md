@@ -1,4 +1,4 @@
-# Habit & Task Tracker (v1.4)
+# Habit & Task Tracker (v1.6)
 
 Reminders-style tasks and habits with a light game layer. A **Planner** lays your lists out like Reminders widgets, day lists ("Monday", "Sat + Sun") fill with your habits on their own, every check-off boosts a **skill** (Strength, Clarity, Learning…), and a **Review** page holds your yearly Annual Review and Integrity Report with the numbers filled in. Plain HTML/CSS/JS, no build step. Everything works offline on the device; **sign in to sync** (1.3) and the same data follows you to your iPhone, Mac and Windows PC through your own free Supabase project. See `SPEC.md` for the rules and data model.
 

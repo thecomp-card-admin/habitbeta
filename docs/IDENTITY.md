@@ -2,6 +2,15 @@
 
 Status: **decided** by VP. Name Reps (1.4.0), ranks (1.4.0), mark + indigo accent (feat/brand, 1.4.1).
 
+> **1.6.0 (approved by VP 22 Dec 2026):** white and coral replaces the indigo and gray look, and Bud joins the app. The "Look" section below wins over "Palette" where they differ. Name, mark, voice and ranks are unchanged.
+
+## Look (1.6.0)
+- White canvas, near-black text, hairlines instead of boxes, one coral accent. Light: fill `#D92C4B` with white, text `#C9223F`. Dark (warm black `#171414`): fill `#FF6B82` with dark ink, text `#FF8B9D`. Tokens are at the top of the `<style>` block; `--on-tint` is the ink that sits on coral.
+- Settings > Look: Auto, Light, Dark. Kept on the device (localStorage `habits:look`), never synced.
+- **Bud**, a potted plant (`budHTML`): asleep at zero, one leaf for each thing done today (8 at most, then in step with the day), a pink bloom and a big smile when the day is complete. On the Habits page Bud counts today's habits; on the Today card, habits and reminders. An empty or missed day is only a sleepy plant: Bud never wilts and never scolds. Nothing about Bud is stored.
+- List and skill colors stay the user's own.
+- The feel (white space, soft corners, one warm accent) was studied from awesome-design-md's airbnb file. No logos, names or fonts from it.
+
 ## Name
 - **Proposed: Reps.** Short enough for a home-screen label, says "small things done again and again", and ties the app to the gym side (CBE, Lift credit, Strength) without being a gym app. Tagline: "Every rep counts." (on the welcome screen and in the manifest)
 - Runner-up: **Questline** (tasks are quests, habits are daily quests). Stronger RPG feel, weaker on a home screen (truncates on some phones).
