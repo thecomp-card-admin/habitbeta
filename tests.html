@@ -1506,6 +1506,103 @@ test('weekRecap: no habits or nothing scheduled → zero slots, no best', () => 
   assert.equal(r.slots, 0); assert.equal(r.pct, 0); assert.equal(r.best, null);
 });
 
+// ---------- 1.7: nothing lost, everything once ----------
+group('1.7 schedule history');
+const TK17 = '2026-12-30'; // a Wednesday
+const weekdaysBack = n => { const out = []; for (let i = 1; out.length < n; i++) { const k = G.addDays(TK17, -i), w = G.weekdayOf(k); if (w >= 1 && w <= 5) out.push(comp('h', k)); } return out; };
+test('adding a day keeps the streak; the new day counts from today', () => {
+  const was = habit('h', [1, 2, 3, 4, 5]), now = G.normalizeItem(G.withScheduleHistory(was, Object.assign({}, was, { repeat: { kind: 'custom', days: [1, 2, 3, 4, 5, 6] } }), TK17), TK17);
+  const ix = G.indexCompletions(weekdaysBack(40));
+  assert.equal(G.habitStreak(now, ix, TK17).current, 40);
+  assert.equal(G.wasScheduledOn(now, '2026-12-26'), false, 'last Saturday was not asked for');
+  assert.equal(G.wasScheduledOn(now, '2027-01-02'), true, 'next Saturday is');
+});
+test('more times a day from today: earlier days keep the target they had', () => {
+  const was = habit('h', ALL), now = G.withScheduleHistory(was, Object.assign({}, was, { timesPerDay: 3 }), TK17);
+  assert.equal(G.scheduleOn(now, '2026-12-29').times, 1); assert.equal(G.scheduleOn(now, TK17).times, 3);
+});
+test('changed and changed back the same day leaves no trace; two changes in a day note one', () => {
+  const a = habit('h', [1, 2, 3, 4, 5]), b = G.withScheduleHistory(a, Object.assign({}, a, { repeat: { kind: 'daily', days: ALL } }), TK17);
+  assert.equal(b.sched.length, 1);
+  assert.equal(G.withScheduleHistory(b, Object.assign({}, b, { repeat: { kind: 'custom', days: [1, 3] } }), TK17).sched.length, 1);
+  assert.equal(G.withScheduleHistory(b, Object.assign({}, b, { repeat: a.repeat }), TK17).sched, null);
+});
+
+group('1.7 one thing counts once');
+test('the same box on two devices makes one record; several a day keep their own ids', () => {
+  const now = new Date(2026, 11, 30, 12), st = mkState([habit('h', ALL), habit('w', ALL, { timesPerDay: 8 }), task('t')], []);
+  assert.equal(G.planComplete(st, 'h', now).completions[0].id, G.planComplete(st, 'h', new Date(+now + 6e4)).completions[0].id);
+  assert.equal(G.planComplete(st, 't', now).completions[0].id, 'c-t');
+  assert.ok(G.planComplete(st, 'w', now).completions[0].id !== G.planComplete(st, 'w', now).completions[0].id);
+});
+test('doubleCompletions keeps the earliest, up to the day\u2019s target, and never touches a history from habit days', () => {
+  const c = (id, item, at, x) => comp(item, TK17, Object.assign({ id, at: `2026-12-30T${at}:00.000Z` }, x));
+  const st = mkState([habit('h', ALL), task('t')], [c('b', 'h', '15:00'), c('a', 'h', '14:00'), c('t1', 't', '10:00', { kind: 'task' }), c('t2', 't', '11:00', { kind: 'task' }), c('old', 't', '09:00', { kind: 'habit' })]);
+  assert.deepEqual(G.doubleCompletions(st, new Set(['h|' + TK17, 't|' + TK17])).map(x => x.id).sort(), ['b', 't2']);
+  assert.deepEqual(G.doubleCompletions(st, new Set()), [], 'only what just arrived is looked at');
+});
+test('unticking a task that was a habit takes off one check-off and reopens it', () => {
+  const hist = [1, 2, 3].map(i => comp('t', G.addDays(TK17, -i), { id: 'o' + i, at: `${G.addDays(TK17, -i)}T12:00:00.000Z` })), t = task('t');
+  const p = G.planUncomplete(mkState([t], hist), 't', new Date(2026, 11, 30, 12));
+  assert.deepEqual(p.removeCompletionIds, ['o1']); assert.equal(p.reopenedAt, '2026-12-28T12:00:00.000Z');
+  const open = Object.assign({}, t, { reopenedAt: p.reopenedAt });
+  assert.equal(G.doneState(open, G.byId([open]), G.indexCompletions(hist.slice(1)), TK17).done, false);
+});
+test('None picked by you stays None; stray check-ins follow the item\u2019s skill', () => {
+  const j = habit('j', ALL, { text: 'Journal', skillId: null, skillSource: 'user' }), st = mkState([j], []);
+  const p = G.planComplete(st, 'j', new Date(2026, 11, 30, 12)); assert.equal(p.completions[0].skillId, null); assert.equal(p.inferred.length, 0);
+  const k = habit('k', ALL, { skillId: 'sk_clarity', skillSource: 'user' });
+  assert.deepEqual(G.strayCompletions({ items: [k], skills: G.seedSkills(), completions: [comp('k', TK17, { skillId: 'sk_learning' })] }).map(x => x.skillId), ['sk_clarity']);
+});
+
+group('1.7 field by field');
+const base17 = G.normalizeItem({ id: 'i', text: 'Read', type: 'habit', repeat: { kind: 'daily' }, notes: '' }, TK17);
+const cloud17 = { id: 'items:i', u: 100, d: 0, x: 0, v: 'devA', p: 0 };
+const edit17 = (m, from, patch, dev, at) => { const rec = Object.assign({}, from, patch), keys = G.changedFields('items', from, rec); return { rec, m: G.stampEdit(m, 'items:i', { keys, was: G.toFields('items', from) }, dev, at) }; };
+test('different fields on two devices both stay, whichever arrives last', () => {
+  const a = edit17(cloud17, base17, { notes: 'n' }, 'devA', 200), b = edit17(cloud17, base17, { tier: 5 }, 'devB', 300);
+  const r1 = G.mergeRow('items', a.rec, a.m, G.rowFor('items', 'i', b.rec, b.m, 'devB'), 'devA', 400, TK17), r2 = G.mergeRow('items', b.rec, b.m, G.rowFor('items', 'i', a.rec, a.m, 'devA'), 'devB', 400, TK17);
+  for (const r of [r1, r2]) { assert.equal(r.rec.notes, 'n'); assert.equal(r.rec.tier, 5); assert.equal(r.meta.d, 1); assert.deepEqual(r.lost, []); }
+});
+test('the same field: the newer wins and the older is handed back', () => {
+  const a = edit17(cloud17, base17, { notes: 'old' }, 'devA', 200), b = edit17(cloud17, base17, { notes: 'new' }, 'devB', 300);
+  const r = G.mergeRow('items', a.rec, a.m, G.rowFor('items', 'i', b.rec, b.m, 'devB'), 'devA', 400, TK17);
+  assert.equal(r.rec.notes, 'new'); assert.deepEqual(r.lost, [{ field: 'notes', value: 'old', side: 'here' }]); assert.equal(r.meta.d, 0);
+});
+test('a whole record from an older version: a field it didn\u2019t change doesn\u2019t undo yours', () => {
+  const a = edit17(cloud17, base17, { notes: 'mine' }, 'devA', 200), row = { store: 'items', id: 'i', data: Object.assign({}, base17, { tier: 4 }), deleted: false, updated_at: 300, device: 'devO' };
+  const r = G.mergeRow('items', a.rec, a.m, row, 'devA', 400, TK17); assert.equal(r.rec.notes, 'mine'); assert.equal(r.rec.tier, 4);
+});
+test('stamps from before an older version edited the record are not trusted', () => {
+  const m = G.stampEdit(cloud17, 'items:i', { keys: ['notes'], was: { notes: '' } }, 'devA', 200); m.u = 250; // 1.6 changes u alone
+  assert.deepEqual(G.metaView(m).f, {});
+});
+test('delete or edit, the later wins; a check-off comes back only if made again', () => {
+  const del = u => ({ store: 'items', id: 'i', data: null, deleted: true, updated_at: u, device: 'devB' }), a = edit17(cloud17, base17, { notes: 'n' }, 'devA', 200);
+  assert.equal(G.mergeRow('items', a.rec, a.m, del(150), 'devA', 400, TK17).rec.notes, 'n');
+  const gone = G.mergeRow('items', a.rec, a.m, del(300), 'devA', 400, TK17); assert.equal(gone.rec, null); assert.equal(gone.lost[0].field, null);
+  const c = comp('i', TK17, { id: 'c1' }), cm = G.stampEdit({ id: 'completions:c1', u: 100, d: 0, v: 'devA' }, 'completions:c1', { keys: ['skillId'], was: { skillId: null } }, 'devA', 300);
+  assert.equal(G.mergeRow('completions', c, cm, { store: 'completions', id: 'c1', data: null, deleted: true, updated_at: 200, device: 'devB' }, 'devA', 400, TK17).rec, null, 'a skill change alone doesn\u2019t bring it back');
+});
+test('toFields and fromFields give back the same record', () => {
+  const s = G.syncedSettings(Object.assign(G.defaultSettings('x'), { coreValues: [{ id: 'v1', name: 'A', questions: '', skillIds: [] }], reviewDismissed: { 'annual-2026': true } }));
+  assert.deepEqual(G.normalizeSyncedSettings(G.fromFields('settings', 'settings', G.toFields('settings', s))), G.normalizeSyncedSettings(s));
+  const r = G.normalizeReview({ kind: 'integrity', year: 2026, answers: { living: 'x', values: { v1: 'y' } } }); assert.deepEqual(G.normalizeReview(G.fromFields('reviews', r.id, G.toFields('reviews', r))), r);
+});
+
+group('1.7 backups');
+test('a backup with a part missing, a damaged record or a wrong count is refused', () => {
+  const good = () => JSON.parse(JSON.stringify(G.buildBackup({ settings: G.defaultSettings('x'), categories: G.seedLists(), skills: G.seedSkills(), items: [habit('h', ALL)], completions: [comp('h', TK17)], achievements: [], reviews: [] }, '1', 'x')));
+  assert.equal(G.validateBackup(good(), TK17, 'x').ok, true);
+  for (const k of ['categories', 'skills', 'items', 'completions', 'achievements', 'reviews', 'settings']) { const b = good(); delete b[k]; assert.equal(G.validateBackup(b, TK17, 'x').ok, false, k); }
+  { const b = good(); b.completions[0].dayKey = 'soon'; assert.equal(G.validateBackup(b, TK17, 'x').ok, false); }
+  { const b = good(); b.completions = []; assert.equal(G.validateBackup(b, TK17, 'x').ok, false, 'its own count says 1'); delete b.counts; assert.equal(G.validateBackup(b, TK17, 'x').ok, true, 'a backup from before 1.7 has no counts'); }
+});
+test('a changed starter list counts as your data', () => {
+  const st = { categories: G.seedLists(), skills: G.seedSkills(), achievements: G.seedAchievements('x') };
+  assert.equal(G.hasUserData(st), false); st.categories[0].name = 'Errands'; assert.equal(G.hasUserData(st), true);
+});
+
 run();
 </script>
 </body>

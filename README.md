@@ -1,4 +1,4 @@
-# Habit & Task Tracker (v1.6)
+# Habit & Task Tracker (v1.7)
 
 Reminders-style tasks and habits with a light game layer. A **Planner** lays your lists out like Reminders widgets, day lists ("Monday", "Sat + Sun") fill with your habits on their own, every check-off boosts a **skill** (Strength, Clarity, Learning…), and a **Review** page holds your yearly Annual Review and Integrity Report with the numbers filled in. Plain HTML/CSS/JS, no build step. Everything works offline on the device; **sign in to sync** (1.3) and the same data follows you to your iPhone, Mac and Windows PC through your own free Supabase project. See `SPEC.md` for the rules and data model.
 
@@ -38,7 +38,7 @@ The beta has its own database, name, icon and offline cache, so it can't read or
 
 ## 3. Sync across your devices (Supabase)
 
-The same lists, habits, history, reviews and settings on your iPhone, Mac and Windows PC. Each device keeps a full copy and works offline; changes sync when it's online, and if the same thing changed on two devices, the newer edit wins. Your Anthropic API key and backups stay on each device. Do part A on a computer.
+The same lists, habits, history, reviews and settings on your iPhone, Mac and Windows PC. Each device keeps a full copy and works offline; changes sync when it's online. Two devices that change different things about one item both keep their change; if they change the same thing, the newer edit wins and the older one is kept under **Settings → Replaced edits**, where you can put it back. Your Anthropic API key and backups stay on each device. Do part A on a computer.
 
 ### A. Set up Supabase (once, about 10 minutes)
 
@@ -71,9 +71,10 @@ If a device already has data of its own when you sign in, it asks: **Use My Acco
 
 - **Settings → Sync** shows the account and the status ("Synced 2 min ago", "Offline · 3 changes waiting"). **Sync now** forces a sync; it also happens on open, after each change, every minute while the app is open, and when you leave the app.
 - Offline is fine: changes wait on the device and go up when you're back online.
-- Checking the same habit for the same day on two devices before they sync counts it twice; uncheck one.
+- Checking the same habit (or task) on two devices before they sync counts once. A habit you do several times a day adds up, up to its target.
+- **NOT SAVED** in red at the top: the device couldn't save (usually its storage is full). Keep the app open; it keeps trying, and nothing goes to your account until it's saved.
 - **Sign out…** → **Sign Out** keeps this device's copy (sign in again to catch up); **Sign Out and Erase This Device** is for a shared or work computer. Your account keeps everything either way.
-- **Import backup** on a synced device replaces your data on every device (it asks first).
+- **Import backup** on a synced device replaces your data on every device. It checks the whole file first and says what would go. If other devices changed things this device hadn't seen, it asks once more: the backup or the account, never a mix.
 - Supabase's Free plan has no backups, so keep exporting a backup now and then (the app reminds you weekly). Free projects pause after about a week with no activity; daily use keeps it awake. If you get the pause email, open the dashboard → **Resume project** (nothing is lost).
 
 ### Sync troubleshooting
@@ -146,8 +147,8 @@ Settings → **Linked apps**: paste the **Hub URL** (the full address including 
 
 ## 9. Releasing an update
 
-1. Bump `APP_VERSION` in `index.html` **and** the version in `CACHE_VERSION` in `sw.js` together (currently `1.3.0` / `habits-v1.3.0`).
-2. Run `tests.html` in a browser — all green.
+1. Bump `APP_VERSION` in `index.html` **and** the version in `CACHE_VERSION` in `sw.js` together and `RELEASE` in `game.js` (currently `1.7.0`).
+2. Run `python3 tests/run_unit.py .` — all green. For a change to saving, sync, restore or an editor also run `tests/faults.cjs`, `tests/stress.cjs` and `tests/update.cjs` (how: the top of each file; they need a local Postgres and no internet).
 3. Push to `main` (keep your filled-in `config.js`). On the phone, opening the app with a connection loads the new code (network-first); an open app shows **Update ready — Reload**.
 4. Beta builds differ from stable in exactly these lines: `CHANNEL = 'beta'` in `index.html`, the `<title>` and `apple-mobile-web-app-title` ("Habits β"), `CACHE_PREFIX = 'habits-beta-v'` in `sw.js`, the manifest `name`/`short_name`, and the orange icons. `config.js` is the same in both.
 5. If a release changes `supabase/setup.sql`, run it again in the SQL Editor before deploying (it's safe to re-run).

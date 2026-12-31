@@ -1,6 +1,6 @@
 # Reps — Spec (formerly Habit & Task Tracker)
 
-Status: **r6 — v1.5 Reps** (2026-12-17): brand (mark, indigo accent), streak freezes, Today card, calmer celebrations, achievement ladders, goal-first onboarding, weekly goal, sound/vibration, hub reminders (app side). Data schema v3 and IndexedDB v4 unchanged; two optional fields (`item.remindAt`, settings `weeklyGoal`/`nudgeAt`). Earlier status: **r5 — v1.3 sync** (2026-10-04): optional sign-in that keeps every device in step through your own Supabase project. Built on r4 (v1.2 Planner, Habits, Review; 1.2.1 habit delete warning). Release `1.3.0`, data schema v3 (unchanged), IndexedDB v4, shipped as the side-by-side **beta**. r3 (v1.1 skills) was signed off 2026-10-01.
+Status: **r7 — v1.7** (2026-12-30): nothing lost, everything counted once (section 4.13). Schema v3 and IndexedDB v4 unchanged, so 1.6 can still open the data. Before that: **r6 — v1.5 Reps** (2026-12-17): brand (mark, indigo accent), streak freezes, Today card, calmer celebrations, achievement ladders, goal-first onboarding, weekly goal, sound/vibration, hub reminders (app side). Data schema v3 and IndexedDB v4 unchanged; two optional fields (`item.remindAt`, settings `weeklyGoal`/`nudgeAt`). Earlier status: **r5 — v1.3 sync** (2026-10-04): optional sign-in that keeps every device in step through your own Supabase project. Built on r4 (v1.2 Planner, Habits, Review; 1.2.1 habit delete warning). Release `1.3.0`, data schema v3 (unchanged), IndexedDB v4, shipped as the side-by-side **beta**. r3 (v1.1 skills) was signed off 2026-10-01.
 
 ## 1. Scope
 
@@ -136,6 +136,20 @@ On first launch of 1.2 (or importing an older backup): lists get `days` from the
 - **Reminders** (1.4.7, app side): `item.remindAt` "HH:MM" on top-level habits (synced with the item); evening nudge `settings.nudgeAt` "HH:MM" | null (off), unset = 20:00, synced. Desk summary adds `h[].r` and `rem: { eve, tz }` (IANA zone). The hub sends the pushes (Tech & Web).
 - **Per device, not synced:** `celeSound` (off), `celeBuzz` (on), plus the existing `habitSort`, `recapDismissed`.
 
+### 4.13 Nothing lost, everything once (1.7)
+- **Saving** (`Store`): memory changes first, then one transaction reads what is saved, puts only the changed fields on top and writes them. Two tabs never undo each other (a counter in `secrets/rev` plus a BroadcastChannel tell a tab it missed something). A save that fails stays in line with a red NOT SAVED bar, is retried, and until then nothing is called saved and nothing is uploaded. A save still on its way when the app closes is noted in localStorage and finished at the next launch.
+- **Conflicts, field by field** (`mergeRow`): replaces "the later save wins the whole record" (8.12). syncmeta rows carry a stamp per changed field (`g`, `f`, `s`, `su`, `sv`); the cloud row carries them inside `data._f`, which older versions ignore and drop. A row without `_f` counts as one whole edit, except for fields it left as they were. A skill and who picked it are one field; each review answer, page switch and core value is a field. Delete against edit: the later wins; a check-off that was removed comes back only if it is made again. A value that loses without its replacer having seen it goes to `secrets/replaced` (this device only, newest 80; Settings → Replaced edits).
+- **Uploading** reads from storage, never from memory. A record that is missing without having been deleted never becomes a delete. Pull comes before push.
+- **Restore**: every part must be there and readable (`backupFault`), backups carry `counts`, the confirm says what would go (`restoreLosses`), and all of it is saved or none. On a linked device `secrets/syncRestore` makes the next sync look at the whole account first; if other devices changed it since, you choose the backup or the account. Check-offs another device made but hadn't uploaded before the restore still arrive afterwards.
+- **One check-off each**: once-a-day habits, sub-tasks and tasks get their completion id from the item and day, so two devices write one record (replaces 8.13). What still doubles (a desk tap, an older version) is trimmed to the day's target when it arrives, earliest kept. Doubles from before 1.7 stay.
+- **Schedule history** (`item.sched`): changed days or times per day count from today; streaks, freezes and the weekly recap judge earlier days by the schedule they had.
+- **Skills**: None picked by you stays None. A completion always counts toward its item's current skill, also when it was made by a device that didn't know about a change.
+- **A task that was a habit** keeps its history: unticking takes off the latest check-off and `item.reopenedAt` notes how far the rest goes.
+- **Achievements** are checked when synced check-offs arrive. **A done task with an open sub-task** stays on its list. **Today** means the day it is when you add.
+- **Desk**: an uncheck removes only a check-off made before the desk was tapped, and isn't acknowledged until that check-off has arrived (the hub drops it after a day).
+- **First sign-in**: a changed starter list, skill or achievement counts as your data. A starter list renamed here keeps its name in a merge; renamed in both, both lists stay.
+- Limits: a tab still on 1.6 can overwrite a field until it reloads. 1.6 drops `sched` and `reopenedAt` from an item it edits, so that item's earlier days are judged by its current schedule again.
+
 ## 5. Screens
 
 1. **Install gate** — as before; names "Habits β" in the beta.
@@ -181,8 +195,8 @@ Unchanged from v1.1 (`record_items`, Paste from Claude, `assign_skills`); the sk
 9. Reviews are stored per year and kind; answers are plain text; Share sends Markdown text. Core values are global (not per year); evidence is this year's XP in linked skills.
 10. Review banners: Annual Dec–Jan, Integrity Jun–Jul, in-app only.
 11. The beta and the live app share an origin; isolation relies on separate database names, cache prefixes and repo paths.
-12. (1.3) Conflicts resolve per record, newest edit wins, by each device's clock (an edit always beats the version that device last saw). Two devices editing different fields of the same item at once: the later save wins the whole record.
-13. (1.3) Checking off the same habit for the same day on two devices before they sync records two check-ins (uncheck one). Tiers and records with fixed ids don't double.
+12. (1.3, replaced by 4.13 in 1.7) Conflicts resolve per record, newest edit wins, by each device's clock (an edit always beats the version that device last saw). Two devices editing different fields of the same item at once: the later save wins the whole record.
+13. (1.3, replaced by 4.13 in 1.7) Checking off the same habit for the same day on two devices before they sync records two check-ins (uncheck one). Tiers and records with fixed ids don't double.
 14. (1.3) One Supabase project; beta and live use the same `records` (the beta is the daily driver until 1.3 goes live). Accounts are created in the dashboard with sign-ups turned off; one account per person.
 15. (1.3) Deleted records stay in the cloud as small markers so every device learns about the delete.
 
