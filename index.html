@@ -308,6 +308,8 @@ a { color: var(--tint); text-decoration: none; }
 .ach .bar { margin-top: 6px; }
 
 /* toasts / banners */
+.notsaved { position: fixed; left: 12px; right: 12px; top: calc(env(safe-area-inset-top) + 8px); z-index: 90; max-width: 696px; margin: 0 auto; padding: 10px 14px; border-radius: 12px; background: #b3261e; color: #fff; font-size: 14px; line-height: 1.35; box-shadow: 0 6px 20px rgba(0,0,0,.25); }
+.notsaved button { color: #fff; text-decoration: underline; font-weight: 600; }
 .toast { position: fixed; left: 50%; bottom: calc(var(--sab) + 84px); transform: translateX(-50%); background: rgba(30,30,32,.92); color: #fff; padding: 10px 18px; border-radius: 22px; font-weight: 600; z-index: 60; display: flex; align-items: center; gap: 14px; animation: pop .25s cubic-bezier(.2,.8,.2,1); box-shadow: 0 6px 20px rgba(0,0,0,.25); width: max-content; max-width: calc(100% - 32px); text-align: center; font-size: 15px; }
 .toast.xp { background: var(--tint-fill); font-size: 18px; white-space: nowrap; }
 .toast.out { animation: popout .2s forwards; }
@@ -689,7 +691,7 @@ body.has-newrem .toast, body.has-newrem .boost { bottom: calc(var(--sab) + 136px
 <script src="game.js"></script>
 <script>
 'use strict';
-const APP_VERSION = '1.6.0';
+const APP_VERSION = '1.7.0';
 // 'stable' for the live app; 'beta' for the side-by-side test copy (own database, name, icon and cache).
 const CHANNEL = 'beta';
 const IS_BETA = CHANNEL === 'beta';
@@ -736,56 +738,407 @@ const reduceMotion = () => !!(window.matchMedia && window.matchMedia('(prefers-r
 // ---------- IndexedDB ----------
 const DB = (() => {
   // v2 adds `skills`, v3 adds `reviews`, v4 adds `syncmeta` (what's waiting to sync). The beta keeps its own
-  // database so it never touches the live app's data.
+  // database so it never touches the live app's data. 1.7 stays on v4, so 1.6 can still open it.
   const NAME = IS_BETA ? 'habit-tracker-beta' : 'habit-tracker', VERSION = 4;
   const STORES = ['categories', 'items', 'completions', 'achievements', 'settings', 'secrets', 'skills', 'reviews', 'syncmeta'];
   let dbp = null;
   function open() {
     if (dbp) return dbp;
-    dbp = new Promise((res, rej) => {
+    const mine = dbp = new Promise((res, rej) => {
       const r = indexedDB.open(NAME, VERSION);
       r.onupgradeneeded = () => { const d = r.result; for (const s of STORES) if (!d.objectStoreNames.contains(s)) d.createObjectStore(s, { keyPath: 'id' }); };
-      r.onsuccess = () => { const d = r.result; d.onversionchange = () => d.close(); res(d); };
+      r.onsuccess = () => { const d = r.result; d.onversionchange = () => { d.close(); dbp = null; }; d.onclose = () => { dbp = null; }; res(d); };
       r.onerror = () => rej(r.error);
       r.onblocked = () => rej(new Error('The app is open in another tab. Close it and reload.'));
     });
-    return dbp;
+    mine.catch(() => { if (dbp === mine) dbp = null; });
+    return mine;
   }
-  async function getAll(store) {
-    const d = await open();
-    return new Promise((res, rej) => { const q = d.transaction(store, 'readonly').objectStore(store).getAll(); q.onsuccess = () => res(q.result || []); q.onerror = () => rej(q.error); });
+  // The phone may close the database while the app sleeps: open it again once.
+  async function begin(stores, mode) {
+    try { return (await open()).transaction(stores, mode); }
+    catch (e) { if (!e || e.name !== 'InvalidStateError') throw e; dbp = null; return (await open()).transaction(stores, mode); }
   }
-  // ops: {store, put:obj} | {store, del:id} | {store, clear:true}
-  async function write(ops) {
-    if (!ops.length) return;
-    const d = await open();
-    const stores = [...new Set(ops.map(o => o.store))];
+  // One transaction: read (reads: [store, id] or [store] for all of it), then work(results, api) decides what to write.
+  // Everything work() writes is saved together or not at all. → what work() returned
+  async function tx(stores, mode, reads, work) {
+    const t = await begin(stores, mode);
     return new Promise((res, rej) => {
-      const t = d.transaction(stores, 'readwrite');
-      for (const o of ops) { const s = t.objectStore(o.store); if (o.clear) s.clear(); else if (o.del !== undefined) s.delete(o.del); else s.put(o.put); }
-      t.oncomplete = () => res();
-      t.onerror = () => rej(t.error);
-      t.onabort = () => rej(t.error || new Error('aborted'));
+      let out, err = null;
+      const api = { put: (s, v) => t.objectStore(s).put(v), del: (s, id) => t.objectStore(s).delete(id), clear: s => t.objectStore(s).clear() };
+      const stop = e => { err = err || e; try { t.abort(); } catch (x) { /* already over */ } };
+      t.oncomplete = () => (err ? rej(err) : res(out));
+      t.onabort = () => rej(err || t.error || new Error('The save was stopped.'));
+      t.onerror = () => { err = err || t.error; };
+      const got = new Array(reads.length);
+      let left = reads.length;
+      const go = () => { try { out = work ? work(got, api) : got; } catch (e) { stop(e); } };
+      if (!left) { go(); return; }
+      reads.forEach(([s, id], i) => {
+        const q = id === undefined ? t.objectStore(s).getAll() : t.objectStore(s).get(id);
+        q.onsuccess = () => { got[i] = q.result; if (--left === 0) go(); };
+      });
     });
   }
-  return { open, getAll, write, STORES, NAME };
+  const getAll = async store => (await tx([store], 'readonly', [[store]]))[0] || [];
+  // ops: {store, put:obj} | {store, del:id} | {store, clear:true}
+  const write = ops => (ops.length ? tx([...new Set(ops.map(o => o.store))], 'readwrite', [], (_, a) => { for (const o of ops) { if (o.clear) a.clear(o.store); else if (o.del !== undefined) a.del(o.store, o.del); else a.put(o.store, o.put); } }) : Promise.resolve());
+  return { open, getAll, tx, write, STORES, NAME };
 })();
-let writeQueue = Promise.resolve();
-// Every save goes through here. When sync is on, changed records are stamped and queued in the same transaction
-// ({ silent: true } skips that: writes that came from sync itself, upgrades, and sync bookkeeping).
+
+// ---------- saving ----------
+// Memory (S) changes first, then Store saves it. A save compares each record with what this tab last knew was saved and
+// writes only the fields that changed, on top of what is saved now, so a second tab, a sync and an open form never undo
+// each other. A save that fails stays in line, shows a red bar and is tried again; until then nothing is reported as
+// saved and nothing goes to the cloud.
+const SYNCED = new Set(Game.SYNC_STORES);
+const Store = {
+  base: new Map(),   // 'store:id' → JSON of the record as this tab last knew it saved
+  queue: new Map(),  // what waits to be saved: 'store:id' → { store, id, put | del, soft, silent }
+  lane: Promise.resolve(true), waiting: 0, failed: null, timer: 0, rev: null, stale: false,
+  tab: Game.newId(),
+  // One thing at a time: saves, syncs and other tabs' news never overlap.
+  run(fn) { this.waiting++; const p = this.lane.then(fn, fn).finally(() => { this.waiting--; }); this.lane = p.catch(() => false); return p; },
+  busy() { return this.waiting > 0 || (this.queue.size > 0 && !this.failed); },
+  add(ops, opts) {
+    for (const o of ops) {
+      const id = o.put ? o.put.id : o.del, k = Game.syncKey(o.store, id), was = this.queue.get(k);
+      const e = { store: o.store, id, soft: !!o.soft && (!was || was.soft || was.put === undefined), silent: !!(opts && opts.silent) && (!was || was.silent) };
+      if (o.put) e.put = JSON.parse(JSON.stringify(o.put)); else e.del = true;
+      // What the record was based on when this was queued: news from another tab may arrive before the save's turn comes.
+      if (SYNCED.has(o.store)) e.base = this.base.get(k) || null;
+      this.queue.set(k, e);
+    }
+  },
+  save(ops, opts) { this.add(ops, opts); return this.run(() => this.flush()); },
+  async flush() {
+    if (!this.queue.size) return !this.failed;
+    const batch = this.queue; this.queue = new Map(); this.flying = batch;
+    let res;
+    try { res = await this.commit([...batch.values()]); }
+    catch (e) {
+      for (const [k, x] of batch) { const n = this.queue.get(k); if (!n) this.queue.set(k, x); else { n.silent = n.silent && x.silent; n.soft = n.soft && x.soft; } }
+      this.flying = null;
+      this.fail(e);
+      return false;
+    }
+    this.flying = null;
+    this.ok();
+    if (this.stashed && !this.queue.size) { this.stashed = false; try { localStorage.removeItem(this.stashKey + this.tab); } catch (e) { /* read again at the next launch, and found to be saved already */ } }
+    const touched = this.adopt(res.out);
+    if (res.told) Replaced.add(res.told);
+    if (res.out.length) this.tell(res.out.map(x => x.key));
+    if (this.stale) await this.reload(); else if (touched.size) afterStore(touched);
+    return true;
+  },
+  fail(e) {
+    console.error('save failed', e);
+    this.failed = e || new Error('unknown');
+    if (activeToast) activeToast.kill();
+    saveBar();
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.run(() => this.flush()), 8000);
+  },
+  ok() { if (this.failed) { this.failed = null; clearTimeout(this.timer); saveBar(); if (typeof Sync !== 'undefined') Sync.soon(300); } },
+  // The app is being closed or put away with a save still on its way: note it where writing is instant. The next launch
+  // finishes it, unless it turns out to be saved, or changed by someone else since.
+  flying: null, stashed: false, stashKey: `reps-unsaved-${CHANNEL}-`,
+  stash() {
+    const list = [...(this.flying ? this.flying.values() : []), ...this.queue.values()].filter(e => SYNCED.has(e.store) && !e.silent);
+    if (!list.length) return;
+    try { localStorage.setItem(this.stashKey + this.tab, JSON.stringify(list)); this.stashed = true; } catch (e) { /* full: the red bar says so */ }
+  },
+  async unstash() {
+    let keys = [];
+    try { keys = Object.keys(localStorage).filter(k => k.startsWith(this.stashKey)); } catch (e) { return; }
+    const ops = [];
+    for (const k of keys) {
+      let list = []; try { list = JSON.parse(localStorage.getItem(k)) || []; } catch (e) { /* unreadable */ }
+      for (const e of list) {
+        const key = Game.syncKey(e.store, e.id), cur = e.store === 'settings' ? S.settings : S[e.store].find(r => r.id === e.id), base = e.base ? JSON.parse(e.base) : null, m = Sync.meta.get(key);
+        if (e.del) { if (cur && base && !Game.changedFields(e.store, base, cur).length) { S[e.store] = S[e.store].filter(r => r !== cur); ops.push({ store: e.store, del: e.id }); } continue; }
+        if (!cur) { if (!base && !e.soft && !(m && m.x)) { S[e.store].push(e.put); ops.push({ store: e.store, put: e.put }); } continue; }
+        if (!base) continue;
+        const C = Game.toFields(e.store, cur), B = Game.toFields(e.store, base), j = JSON.stringify;
+        const fields = Game.changedFields(e.store, base, e.put).filter(f => j(C[f]) === j(B[f]));
+        if (!fields.length) continue;
+        const next = this.onTop(e.store, cur, e.put, fields);
+        for (const f of Object.keys(cur)) if (next[f] === undefined) delete cur[f];
+        Object.assign(cur, next); ops.push({ store: e.store, put: cur, soft: e.soft });
+      }
+    }
+    if (ops.length && !await persist(ops)) return;
+    try { for (const k of keys) localStorage.removeItem(k); } catch (e) { /* nothing */ }
+  },
+  known(k) { const j = this.base.get(k); return j ? JSON.parse(j) : null; },
+  clean(store, raw, strict) {
+    if (!raw) return null;
+    if (store === 'settings') return Object.assign({}, raw);
+    return Game.normalizeRecord(store, raw, raw.id, S.settings ? todayKey() : null) || (strict ? null : raw);
+  },
+  onTop(store, rec, src, keys) { return JSON.parse(JSON.stringify(this.clean(store, Game.withFields(store, rec, src, keys)))); },
+  // Save a batch in one transaction. → { out: [{ key, store, id, rec, meta }], told }
+  commit(batch) {
+    const track = Sync.tracking(), device = Sync.st ? Sync.st.deviceId : '', now = Date.now();
+    const reads = [['secrets', 'rev'], ['secrets', 'replaced']];
+    for (const e of batch) if (SYNCED.has(e.store)) reads.push([e.store, e.id], ['syncmeta', Game.syncKey(e.store, e.id)]);
+    const stores = [...new Set(batch.map(e => e.store).concat('syncmeta', 'secrets'))];
+    return DB.tx(stores, 'readwrite', reads, (got, a) => {
+      const out = [], lost = [];
+      let i = 2, wrote = false;
+      for (const e of batch) {
+        const key = Game.syncKey(e.store, e.id);
+        if (!SYNCED.has(e.store)) { if (e.del) a.del(e.store, e.id); else a.put(e.store, e.put); if (e.store === 'syncmeta') out.push({ key, metaOnly: true, id: e.id, meta: e.del ? null : e.put }); continue; }
+        const disk = this.clean(e.store, got[i++]), m = got[i++] || null, base = e.base ? JSON.parse(e.base) : null;
+        const mark = how => { if (!track || e.silent) return m; const n = Game.stampEdit(m, key, how, device, now); a.put('syncmeta', n); return n; };
+        const loses = (field, value) => { if (e.store !== 'completions') lost.push({ store: e.store, id: e.id, field, value, side: 'tab' }); };
+        if (e.del) {
+          if (disk && base && !e.silent) { const other = Game.changedFields(e.store, base, disk).filter(k => Game.fieldLabel(e.store, k)); if (other.length) loses(null, disk); }
+          if (disk) { a.del(e.store, e.id); wrote = true; }
+          out.push({ key, store: e.store, id: e.id, rec: null, meta: disk || (m && !m.x) ? mark({ deleted: true }) : m });
+          continue;
+        }
+        if (!disk) {
+          // Gone in another tab. A bookkeeping change (soft) lets it stay gone; an edit of yours brings it back.
+          if (e.soft) { out.push({ key, store: e.store, id: e.id, rec: null, meta: m }); continue; }
+          a.put(e.store, e.put); wrote = true;
+          out.push({ key, store: e.store, id: e.id, rec: e.put, meta: mark({ created: true, blank: Game.filledIn(e.store, e.put) }) });
+          continue;
+        }
+        const from = base || disk;
+        let keys = base || e.store !== 'completions' ? Game.changedFields(e.store, from, e.put) : []; // the same check-off, made by another tab
+        if (!keys.length) { out.push({ key, store: e.store, id: e.id, rec: disk, meta: m }); continue; }
+        const F = Game.toFields(e.store, disk), B = Game.toFields(e.store, from), M = Game.toFields(e.store, e.put), was = {};
+        for (const k of keys) { was[k] = F[k]; if (JSON.stringify(F[k]) !== JSON.stringify(B[k]) && JSON.stringify(F[k]) !== JSON.stringify(M[k]) && Game.fieldLabel(e.store, k)) loses(k, F[k]); }
+        const rec = this.onTop(e.store, disk, e.put, keys);
+        a.put(e.store, rec); wrote = true;
+        if (e.store === 'settings') keys = keys.filter(k => Game.SYNCED_SETTINGS.includes(k.split(/[.@]/)[0])); // the rest stays on this device
+        out.push({ key, store: e.store, id: e.id, rec, meta: keys.length ? mark({ keys, was }) : m });
+      }
+      if (wrote) this.bump(got[0], a);
+      return { out, told: lost.length ? keepLost(lost, a, got[1], out) : null };
+    });
+  },
+  // Every save that changes a record moves this counter on, so a tab that missed something finds out.
+  bump(row, a) {
+    const n = Number(row && row.n) || 0;
+    if (this.rev !== null && n !== this.rev) this.stale = true;
+    this.rev = n + 1;
+    a.put('secrets', { id: 'rev', n: n + 1 });
+  },
+  // Take saved records into memory. What you changed in this tab since its last save stays on top.
+  adopt(list) {
+    const touched = new Set(), maps = {};
+    let comps = false;
+    const at = (store, id) => {
+      if (list.length < 12) return S[store].findIndex(r => r.id === id);
+      if (!maps[store]) maps[store] = new Map(S[store].map((r, i) => [r.id, i]));
+      const i = maps[store].get(id); return i === undefined ? -1 : i;
+    };
+    const gone = {};
+    for (const x of list) {
+      if (x.metaOnly) { if (x.meta) Sync.meta.set(x.id, x.meta); else Sync.meta.delete(x.id); continue; }
+      if (x.meta) Sync.meta.set(x.key, x.meta);
+      const base = this.known(x.key);
+      if (x.rec) this.base.set(x.key, JSON.stringify(x.rec)); else this.base.delete(x.key);
+      if (x.store === 'settings') {
+        if (!x.rec) continue;
+        const keys = base ? Game.changedFields('settings', base, S.settings) : [];
+        const next = this.onTop('settings', x.rec, S.settings, keys);
+        if (JSON.stringify(Game.toFields('settings', next)) !== JSON.stringify(Game.toFields('settings', S.settings))) touched.add(x.key);
+        for (const k of Object.keys(S.settings)) if (next[k] === undefined) delete S.settings[k];
+        Object.assign(S.settings, next);
+        continue;
+      }
+      const i = at(x.store, x.id), cur = i >= 0 ? S[x.store][i] : null;
+      if (!x.rec) { if (cur && !(this.queue.get(x.key) || {}).put) { (gone[x.store] = gone[x.store] || new Set()).add(x.id); touched.add(x.key); } continue; }
+      if (!cur) {
+        if ((this.queue.get(x.key) || {}).del) continue;
+        S[x.store].push(JSON.parse(JSON.stringify(x.rec))); if (maps[x.store]) maps[x.store].set(x.id, S[x.store].length - 1);
+        touched.add(x.key); continue;
+      }
+      const keys = base ? Game.changedFields(x.store, base, cur) : [];
+      const next = keys.length ? this.onTop(x.store, x.rec, cur, keys) : JSON.parse(JSON.stringify(x.rec));
+      if (Game.changedFields(x.store, cur, next).length) touched.add(x.key);
+      for (const k of Object.keys(cur)) if (next[k] === undefined) delete cur[k];
+      Object.assign(cur, next); // the same object, so an open page or sheet still points at it
+    }
+    for (const store of Object.keys(gone)) S[store] = S[store].filter(r => !gone[store].has(r.id));
+    if ([...touched].some(k => k.startsWith('completions:'))) comps = true;
+    if (comps) recompute();
+    return touched;
+  },
+  // Everything again from what is saved (another tab changed something this one missed).
+  async reload() {
+    const got = await DB.tx(DB.STORES, 'readonly', DB.STORES.map(s => [s]));
+    const by = Object.fromEntries(DB.STORES.map((s, i) => [s, got[i]]));
+    const list = [];
+    for (const store of Game.SYNC_STORES) {
+      const seen = new Set();
+      for (const raw of by[store]) {
+        const rec = this.clean(store, raw, true); if (!rec) continue; // unreadable: left alone, as at launch
+        const key = Game.syncKey(store, rec.id); seen.add(rec.id);
+        if (this.base.get(key) !== JSON.stringify(rec)) list.push({ key, store, id: rec.id, rec, meta: null });
+      }
+      if (store !== 'settings') for (const r of S[store]) { const key = Game.syncKey(store, r.id); if (!seen.has(r.id) && this.base.has(key)) list.push({ key, store, id: r.id, rec: null, meta: null }); }
+    }
+    const rev = by.secrets.find(s => s.id === 'rev');
+    this.rev = Number(rev && rev.n) || 0; this.stale = false;
+    Sync.meta = new Map(by.syncmeta.map(m => [m.id, m]));
+    Sync.fromOtherTab(by.secrets);
+    Replaced.list = (by.secrets.find(s => s.id === 'replaced') || {}).list || [];
+    const touched = this.adopt(list);
+    if (touched.size) afterStore(touched);
+  },
+  // On coming back to the app: did another tab save something?
+  async check() { const [r] = await DB.tx(['secrets'], 'readonly', [['secrets', 'rev']]); if ((Number(r && r.n) || 0) !== this.rev) await this.reload(); },
+  // Replace everything in one transaction (a restore, a first sign-in): it all changes, or nothing does.
+  // next: { categories, skills, items, completions, achievements, reviews, settings }, meta: the syncmeta rows,
+  // secrets: rows to save with it.
+  async replaceAll(next, meta, secrets) {
+    const recs = [];
+    for (const store of Game.SYNC_STORES) for (const r of store === 'settings' ? [next.settings] : next[store] || []) recs.push([store, r]);
+    await DB.tx(DB.STORES, 'readwrite', [['secrets', 'rev']], (got, a) => {
+      for (const s of Game.SYNC_STORES) a.clear(s);
+      a.clear('syncmeta');
+      for (const [s, r] of recs) a.put(s, r);
+      for (const m of meta) a.put('syncmeta', m);
+      for (const r of secrets || []) { if (r.gone) a.del('secrets', r.id); else a.put('secrets', r); }
+      this.bump(got[0], a);
+    });
+    this.stale = false;
+    this.queue = new Map([...this.queue].filter(([, e]) => !SYNCED.has(e.store)));
+    for (const s of Game.SYNC_STORES) if (s !== 'settings') S[s] = (next[s] || []).slice();
+    S.settings = next.settings;
+    this.base = new Map(recs.map(([s, r]) => [Game.syncKey(s, r.id), JSON.stringify(r)]));
+    Sync.meta = new Map(meta.map(m => [m.id, m]));
+    recompute();
+    this.tell('all');
+    if (Desk.on()) Desk.queue();
+  },
+  // What memory holds is what is saved (after loading).
+  remember() { this.base = new Map(); for (const s of Game.SYNC_STORES) for (const r of s === 'settings' ? [S.settings] : S[s]) this.base.set(Game.syncKey(s, r.id), JSON.stringify(r)); },
+  // Other open tabs.
+  channel: typeof BroadcastChannel === 'function' ? new BroadcastChannel('habits-' + DB.NAME) : null,
+  tell(keys) { if (this.channel) this.channel.postMessage({ from: this.tab, keys: keys === 'all' || keys.length > 200 ? 'all' : keys, rev: this.rev }); },
+  hear(msg) {
+    if (!booted || !msg || msg.from === this.tab) return;
+    if (msg.keys === 'erased') { location.reload(); return; }
+    this.run(async () => {
+      if (msg.keys === 'all') return this.reload();
+      if (msg.rev !== undefined && msg.rev !== null && this.rev !== null && msg.rev > this.rev + 1) return this.reload();
+      const ks = msg.keys.map(Game.splitSyncKey).filter(k => k && SYNCED.has(k.store));
+      if (!ks.length) return null;
+      const reads = [['secrets', 'rev']];
+      for (const k of ks) reads.push([k.store, k.id], ['syncmeta', Game.syncKey(k.store, k.id)]);
+      const got = await DB.tx([...new Set(ks.map(k => k.store).concat('syncmeta', 'secrets'))], 'readonly', reads);
+      const list = ks.map((k, i) => ({ key: Game.syncKey(k.store, k.id), store: k.store, id: k.id, rec: this.clean(k.store, got[1 + i * 2]), meta: got[2 + i * 2] || null }));
+      if (msg.rev === this.rev + 1) this.rev = msg.rev;
+      const touched = this.adopt(list);
+      if (touched.size) afterStore(touched);
+      return null;
+    }).catch(e => console.warn('another tab changed something that couldn’t be read', e));
+  }
+};
+if (Store.channel) Store.channel.onmessage = e => Store.hear(e.data);
+let writeQueue = Promise.resolve(true);
+// Every save goes through here. → true once it's really saved, false if it isn't (it stays in line and is tried again).
+// When sync is on, the changed fields are stamped and queued in the same transaction ({ silent: true } skips that:
+// upgrades and sync bookkeeping). An op with `soft` never brings back a record that is gone.
 function persist(ops, opts) {
-  if (!(opts && opts.silent) && typeof Sync !== 'undefined') ops = ops.concat(Sync.track(ops));
-  writeQueue = writeQueue.then(() => DB.write(ops)).catch(err => { console.error('persist failed', err); toast('Save failed: ' + (err && err.message || err)); });
+  if (!ops.length) return writeQueue;
+  writeQueue = Store.save(ops, opts).then(ok => { if (ok && ops.some(o => SYNCED.has(o.store)) && !(opts && opts.silent)) Sync.soon(); return ok; }).catch(e => { Store.fail(e); return false; });
   if (typeof Desk !== 'undefined' && Desk && Desk.watches(ops)) Desk.queue(); // desk summary (debounced, sent after this write)
   return writeQueue;
+}
+// The red bar while something isn't saved.
+function saveBar() {
+  let el = document.getElementById('notsaved');
+  if (!Store.failed) { if (el) el.remove(); return; }
+  if (!el) { el = document.createElement('div'); el.id = 'notsaved'; el.className = 'notsaved'; el.setAttribute('role', 'alert'); document.body.appendChild(el); }
+  const full = /quota|storage full|no space/i.test(`${Store.failed.name} ${Store.failed.message}`);
+  el.innerHTML = `<b>NOT SAVED</b> ${full ? 'This device’s storage is full.' : 'This device couldn’t save.'} Keep the app open${full ? ' and free up some space' : ''}; it keeps trying. <button data-act="save-retry">Try now</button>`;
+}
+// Values that lost to a newer edit, kept on this device so you can get them back (the newest 80). Written inside the
+// save that replaced them. → { rows, list }
+function keepLost(lost, a, row, out) {
+  const at = nowIso();
+  const rows = lost.map(l => ({ at, store: l.store, id: l.id, field: l.field, value: l.value === undefined ? null : l.value, side: l.side, title: lostTitle(l, out) }));
+  const list = rows.concat((row && row.list) || []).slice(0, 80);
+  a.put('secrets', { id: 'replaced', list });
+  return { rows, list };
+}
+function lostTitle(l, out) {
+  if (l.store === 'settings') return 'Settings';
+  if (l.store === 'reviews') return `${String(l.id).split('-')[1] || ''} ${String(l.id).startsWith('integrity') ? 'Integrity Report' : 'Annual Review'}`.trim();
+  const rec = (l.field === null && l.value) || ((out || []).find(x => x.store === l.store && x.id === l.id) || {}).rec || (S[l.store] || []).find(r => r.id === l.id) || {};
+  return String(rec.text || rec.name || 'Item');
+}
+const Replaced = {
+  list: [],
+  // An editor saves over a value that changed elsewhere while it was open: keep the one it covers.
+  covered(store, rec, field, seen, mine) {
+    const cur = Game.toFields(store, rec)[field], j = JSON.stringify;
+    if (cur === undefined || j(cur) === j(seen) || j(cur) === j(mine)) return;
+    const row = { at: nowIso(), store, id: rec.id, field, value: cur, side: 'other', title: lostTitle({ store, id: rec.id, field }) };
+    this.add({ rows: [row], list: [row].concat(this.list).slice(0, 80) });
+    persist([{ store: 'secrets', put: { id: 'replaced', list: this.list } }], { silent: true });
+  },
+  add(told) {
+    this.list = told.list;
+    if (!booted || !told.rows.length) return;
+    const r = told.rows[0], name = r.title.length > 26 ? r.title.slice(0, 25) + '…' : r.title;
+    const what = r.field === null ? 'deleted on one device, changed on another' : `two versions of its ${(Game.fieldLabel(r.store, r.field) || 'text').toLowerCase()}; the newer one stays`;
+    toast(told.rows.length > 1 ? `${told.rows.length} older values were replaced. They’re kept in Settings` : `“${name}”: ${what}. The other is kept in Settings`, { ms: 6000 });
+  }
+};
+// Records changed under this page: by a sync, another tab, or a merge.
+function afterStore(touched, opts) {
+  const has = p => [...touched].some(k => k.startsWith(p));
+  const follow = [];
+  if (has('completions:') || has('items:')) {
+    const ids = new Set();
+    for (const k of touched) { const x = Game.splitSyncKey(k); if (x.store === 'items') ids.add(x.id); else if (x.store === 'completions') { const c = S.completions.find(y => y.id === x.id); if (c) ids.add(c.itemId); } }
+    // History follows the item's skill, also when it was made by a device that didn't know about the change yet.
+    for (const x of Game.strayCompletions(gameState(), ids)) { x.completion.skillId = x.skillId; follow.push({ store: 'completions', put: x.completion, soft: true }); }
+  }
+  if (opts && opts.fromSync && has('completions:')) {
+    // The same thing checked off on two devices before they synced counts once.
+    const keys = new Set();
+    for (const k of touched) if (k.startsWith('completions:')) { const c = S.completions.find(y => y.id === k.slice(12)); if (c) keys.add(c.itemId + '|' + c.dayKey); }
+    const extra = Game.doubleCompletions(gameState(), keys);
+    if (extra.length) {
+      const rm = new Set(extra.map(c => c.id));
+      S.completions = S.completions.filter(c => !rm.has(c.id));
+      for (let i = follow.length - 1; i >= 0; i--) if (rm.has(follow[i].put.id)) follow.splice(i, 1);
+      for (const id of rm) follow.push({ store: 'completions', del: id });
+    }
+  }
+  if (follow.length) persist(follow);
+  recompute();
+  if (opts && opts.fromSync && (has('completions:') || has('items:') || has('achievements:')) && booted && S.settings.onboarded) runAchievementChecks();
+  if (opts && opts.fromSync && has('completions:') && Desk.expecting) setTimeout(() => Desk.pass(), 300);
+  if (typeof Desk !== 'undefined' && Desk && (has('completions:') || has('items:') || has('settings:'))) Desk.queue(); // synced check-offs reach the desk too
+  if (!booted || !S.settings.onboarded) return;
+  const top = Sheet.top();
+  if (!top) { softRender(); return; }
+  if (route().view === 'list') refreshListBody();
+  // An item open in a sheet that changed elsewhere shows the new version, unless you're typing in it.
+  if (top.kind === 'item' && touched.has('items:' + top.id) && !Sheet.typing()) Sheet.rerender();
 }
 
 // ---------- state ----------
 const S = { categories: [], skills: [], items: [], completions: [], achievements: [], reviews: [], settings: null, apiKey: null };
 let IDX = new Map(), TOTALS = { overall: 0, byCategory: {}, bySkill: {} };
-function recompute() { IDX = Game.indexCompletions(S.completions); TOTALS = Game.xpTotals(S.completions); }
+function recompute() {
+  // An item whose check-offs didn't change keeps its list, and with it the streak already worked out for it.
+  const next = Game.indexCompletions(S.completions);
+  for (const [id, list] of next) { const was = IDX.get(id); if (was && was.length === list.length && was.every((c, i) => c === list[i])) next.set(id, was); }
+  IDX = next; IDX_OF = S.completions; IDX_N = S.completions.length; TOTALS = Game.xpTotals(S.completions);
+}
+let IDX_OF = null, IDX_N = 0;
 function todayKey() { return Game.dayKey(new Date(), S.settings.dayStartHour); }
-function gameState() { return { items: S.items, completions: S.completions, settings: S.settings, achievements: S.achievements, categories: S.categories, skills: S.skills, reviews: S.reviews }; }
+function gameState() { return { items: S.items, completions: S.completions, settings: S.settings, achievements: S.achievements, categories: S.categories, skills: S.skills, reviews: S.reviews, index: IDX_OF === S.completions && IDX_N === S.completions.length ? IDX : undefined }; }
 const pageOn = p => Game.enabledPages(S.settings).includes(p);
 const wpos = d => (d - Game.WEEK_START + 7) % 7; // Monday-first position of a weekday
 const isDayList = cat => Game.isDayList(cat);
@@ -799,6 +1152,14 @@ const sortedCats = () => S.categories.slice().sort((a, b) => a.sortOrder - b.sor
 const sortedSkills = () => S.skills.slice().sort((a, b) => a.sortOrder - b.sortOrder);
 function defaultCategoryId() { return catById(S.settings.defaultCategoryId) ? S.settings.defaultCategoryId : (sortedCats()[0] || {}).id; }
 const pct = f => (Math.max(0, Math.min(1, f)) * 100).toFixed(1) + '%';
+
+// Words typed but not added yet (New Item, New Reminder, Add sub-task) stay on this device until you add or cancel them.
+const Draft = {
+  key: k => `reps-draft-${CHANNEL}-${k}`,
+  get(k) { try { return localStorage.getItem(this.key(k)) || ''; } catch (e) { return ''; } },
+  set(k, v) { try { if (v) localStorage.setItem(this.key(k), v); else localStorage.removeItem(this.key(k)); } catch (e) { /* the text is still on screen */ } },
+  clear() { try { for (const k of Object.keys(localStorage)) if (k.startsWith(this.key(''))) localStorage.removeItem(k); } catch (e) { /* nothing kept */ } }
+};
 
 // ---------- actions ----------
 function saveSettings(patch) { Object.assign(S.settings, patch); persist([{ store: 'settings', put: S.settings }]); }
@@ -844,7 +1205,7 @@ function updateItem(id, patch) {
   }
   const next = Game.normalizeItem(Object.assign({}, it, patch), tk);
   if (next.parentId) { const p = itemById(next.parentId); if (p) { next.type = p.type; next.categoryId = p.categoryId; next.repeat = null; next.due = null; next.timesPerDay = 1; } }
-  Object.assign(it, next);
+  Object.assign(it, Game.withScheduleHistory(it, next, tk));
   const ops = [{ store: 'items', put: it }];
   if (!it.parentId) {
     for (const c of childrenOf(it.id)) { // children follow the parent's type & list
@@ -864,7 +1225,7 @@ function reassignSkill(it, skillId, source, opts) {
   const ops = [{ store: 'items', put: it }];
   const moved = Game.completionsToReassign(S.completions, it.id, it.skillId);
   let xp = 0;
-  for (const c of moved) { c.skillId = it.skillId; xp += Number(c.xp) || 0; ops.push({ store: 'completions', put: c }); }
+  for (const c of moved) { c.skillId = it.skillId; xp += Number(c.xp) || 0; ops.push({ store: 'completions', put: c, soft: true }); }
   if (opts && opts.ops) opts.ops.push(...ops); else { persist(ops); recompute(); }
   return { xp, moved };
 }
@@ -888,16 +1249,19 @@ function deleteItem(id, opts) {
   }
 }
 // date: the day a habit row stands for (day lists, week strip). Earlier days this week log late; upcoming days are locked.
-function toggleItem(id, anchor, date) {
-  const it = itemById(id); if (!it) return;
+// shown: whether the box you tapped looked ticked. If a sync changed it under your finger, nothing is undone.
+function toggleItem(id, anchor, date, shown) {
+  const it = itemById(id); if (!it) { if (shown !== undefined) render(); return; }
   const tk = todayKey();
   const ib = Game.byId(S.items);
   const day = date && Game.rootOf(it, ib).type === 'habit' ? date : tk;
   if (!Game.canLogOn(day, tk)) { lockedToast(day, tk); return; }
-  if (Game.isDone(it, ib, IDX, day)) {
+  const isDone = Game.isDone(it, ib, IDX, day);
+  if (shown !== undefined && shown !== isDone) { render(); toast(isDone ? 'Already checked off' : 'Already unchecked'); return; }
+  if (isDone) {
     const plan = Game.planUncomplete(gameState(), id, new Date(), { date: day });
     if (!plan.removeCompletionIds.length) return;
-    removeCompletions(plan.removeCompletionIds);
+    removeCompletions(plan.removeCompletionIds, plan.reopenedAt ? it : null, plan.reopenedAt);
     Boost.hide();
     render();
     return;
@@ -906,7 +1270,7 @@ function toggleItem(id, anchor, date) {
   if (n === -1) lockedToast(day, tk);
 }
 // One check-off: plan, save, XP and achievements. opts.anchor: where the +XP floats from. opts.quiet: no animation
-// (desk commands, CBE credits). opts.idGen: deterministic completion ids. → completions added, or -1 when the day is locked.
+// (desk commands, CBE credits). opts.idGen: deterministic completion ids. opts.at: when it was tapped (desk). → completions added, or -1 when the day is locked.
 function completeItem(id, day, opts) {
   opts = opts || {};
   const anchor = opts.anchor;
@@ -914,7 +1278,7 @@ function completeItem(id, day, opts) {
   const habit = (() => { const x = itemById(id); const r = x && x.parentId ? itemById(x.parentId) : x; return r && r.type === 'habit' ? r : null; })();
   const freezesBefore = habit ? Game.habitStreak(habit, IDX, todayKey()).freezes : 0;
   const questBefore = habit ? Game.weekQuest(gameState(), todayKey(), S.settings.dayStartHour).hit : true;
-  const plan = Game.planComplete(gameState(), id, new Date(), Object.assign({ date: day }, opts.idGen ? { idGen: opts.idGen } : {}));
+  const plan = Game.planComplete(gameState(), id, opts.at || new Date(), Object.assign({ date: day }, opts.idGen ? { idGen: opts.idGen } : {}));
   if (plan.blocked) return -1;
   if (!plan.completions.length) return 0;
   const ops = [];
@@ -950,10 +1314,12 @@ function gainsBySkill(completions) {
   for (const c of completions) { const k = c.skillId || null; m.set(k, (m.get(k) || 0) + (Number(c.xp) || 0)); }
   return [...m].map(([skillId, xp]) => ({ skillId, xp })).sort((a, b) => (a.skillId ? 0 : 1) - (b.skillId ? 0 : 1) || b.xp - a.xp);
 }
-function removeCompletions(ids) {
+function removeCompletions(ids, reopen, reopenedAt) {
   const rm = new Set(ids);
   S.completions = S.completions.filter(c => !rm.has(c.id));
-  persist(ids.map(cid => ({ store: 'completions', del: cid })));
+  const ops = ids.map(cid => ({ store: 'completions', del: cid }));
+  if (reopen) { reopen.reopenedAt = reopenedAt; ops.push({ store: 'items', put: reopen }); }
+  persist(ops);
   recompute();
 }
 function runAchievementChecks() {
@@ -1018,7 +1384,7 @@ function mergeHabits(ids) {
   const keep = itemById(plan.keep.id);
   Object.assign(keep, plan.keep); ops.push({ store: 'items', put: keep });
   for (const c of plan.children) { const x = itemById(c.id); if (x) { Object.assign(x, c); ops.push({ store: 'items', put: x }); } }
-  for (const c of plan.completions) { const x = S.completions.find(y => y.id === c.id); if (x) { Object.assign(x, c); ops.push({ store: 'completions', put: x }); } }
+  for (const c of plan.completions) { const x = S.completions.find(y => y.id === c.id); if (x) { Object.assign(x, c); ops.push({ store: 'completions', put: x, soft: true }); } }
   for (const a of plan.achievements) { const i = S.achievements.findIndex(y => y.id === a.id); if (i >= 0) { S.achievements[i] = a; ops.push({ store: 'achievements', put: a }); } }
   const rm = new Set(plan.removeItemIds);
   S.items = S.items.filter(i => !rm.has(i.id));
@@ -1067,7 +1433,7 @@ function deleteSkill(id) {
     reassignSkill(it, g ? g.skillId : null, 'auto', { ops });
     it.aiCheckedAt = null;
   }
-  for (const c of S.completions) if (c.skillId === id) { c.skillId = null; ops.push({ store: 'completions', put: c }); }
+  for (const c of S.completions) if (c.skillId === id) { c.skillId = null; ops.push({ store: 'completions', put: c, soft: true }); }
   persist(ops); recompute();
   SkillAI.schedule(600);
 }
@@ -1077,8 +1443,14 @@ function unlockManual(id) { const a = S.achievements.find(x => x.id === id); if 
 
 // ---------- feedback ----------
 let activeToast = null; // one toast at a time; a new one replaces the old
+// A message that comes with a save waits until the save is done; if the save fails, the red bar shows instead.
 function toast(text, opts) {
   opts = opts || {};
+  if (booted && !opts.now && Store.queue.size) {
+    const saved = writeQueue;
+    saved.then(ok => { if (ok) toast(text, Object.assign({}, opts, { now: true })); });
+    return null;
+  }
   if (activeToast) activeToast.kill();
   const el = document.createElement('div');
   el.className = 'toast' + (opts.cls ? ' ' + opts.cls : '');
@@ -1333,13 +1705,13 @@ function go(hash) { if (location.hash === hash) render(); else location.hash = h
 function softRender() {
   const a = document.activeElement;
   if (a && app.contains(a) && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && a.type !== 'checkbox'))) return;
-  render();
+  render({ keepSheet: Sheet.typing() });
 }
 
 // ---------- rendering ----------
 const app = $('#app');
 let booted = false;
-function render() {
+function render(opts) {
   if (!booted) return;
   if (IS_IOS_TAB && !sessionStorage.getItem('skipGate')) return renderGate();
   if (!S.settings.onboarded) return renderOnboarding();
@@ -1355,7 +1727,7 @@ function render() {
   else if (r.view === 'review') renderReview();
   else renderLists();
   document.body.classList.toggle('has-newrem', !!app.querySelector('.newrem'));
-  Sheet.rerender();
+  if (!(opts && opts.keepSheet)) Sheet.rerender();
   justDone.clear();
 }
 function logoHTML() { return `<div class="logo ${IS_BETA ? 'beta' : ''}" aria-hidden="true">${ICONS.reps}</div>`; }
@@ -1961,14 +2333,15 @@ function listSpec(id) {
   const tk = todayKey(), ib = Game.byId(S.items);
   const ctx = { tk, ib, showCategory: false };
   const roots = S.items.filter(i => !i.parentId).sort((a, b) => a.sortOrder - b.sortOrder);
-  const taskVisible = it => !Game.isDone(it, ib, IDX, tk) || sticky.has(it.id);
+  // A done task with a sub-task that is open again stays on its list, so the sub-task can be found.
+  const taskVisible = it => !Game.isDone(it, ib, IDX, tk) || sticky.has(it.id) || S.items.some(c => c.parentId === it.id && !Game.isDone(c, ib, IDX, tk));
   const spec = { id, title: '', color: 'var(--tint)', groups: [], count: 0, newItem: true, ctx, cat: null, icon: '' };
   if (id === 'today') {
     spec.title = 'Today'; spec.color = 'var(--c-blue)'; ctx.showCategory = true;
     const list = roots.filter(it => it.type === 'habit' ? Game.isScheduledOn(it, tk) : (taskInToday(it, tk) && taskVisible(it)));
     spec.groups.push({ label: null, items: list });
     spec.count = list.filter(it => !Game.isDone(it, ib, IDX, tk)).length;
-    spec.newDue = tk;
+    spec.newToday = true;
   } else if (id === 'scheduled') {
     spec.title = 'Scheduled'; spec.color = 'var(--c-red)'; ctx.showCategory = true;
     const list = roots.filter(it => it.type === 'task' && it.due && taskVisible(it)).sort((a, b) => a.due < b.due ? -1 : a.due > b.due ? 1 : a.sortOrder - b.sortOrder);
@@ -1980,7 +2353,7 @@ function listSpec(id) {
     }
     for (const [label, items] of groups) spec.groups.push({ label, items });
     spec.count = list.filter(it => !Game.isDone(it, ib, IDX, tk)).length;
-    spec.newDue = tk;
+    spec.newToday = true;
   } else if (id === 'all') {
     spec.title = 'All'; spec.color = 'var(--text2)';
     for (const cat of sortedCats()) {
@@ -2067,7 +2440,9 @@ function renderList(id) {
   const inp = $('#newitem');
   if (inp) {
     inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); submitNewItem(spec); } });
-    inp.addEventListener('input', () => updateHint(spec));
+    inp.addEventListener('input', () => { Draft.set('new:' + spec.id, inp.value); updateHint(spec); });
+    inp.value = Draft.get('new:' + spec.id);
+    if (inp.value) updateHint(spec);
   }
 }
 function refreshListBody() {
@@ -2102,9 +2477,10 @@ function submitNewItem(spec) {
     categoryId: parsed.categoryId || (spec.cat ? spec.cat.id : defaultCategoryId()),
     skillId: parsed.skillId, skillSource: parsed.skillId ? 'user' : null,
     type: parsed.repeat ? 'habit' : 'task', repeat: parsed.repeat, timesPerDay: parsed.timesPerDay || 1,
-    due: parsed.repeat ? null : (parsed.due || spec.newDue || null)
+    due: parsed.repeat ? null : (parsed.due || (spec.newToday ? todayKey() : null)) // the day it is now, not when the page was drawn
   });
   inp.value = '';
+  Draft.set('new:' + spec.id, '');
   updateHint(spec);
   refreshListBody();
   if (it.type === 'habit' && spec.cat && isDayList(spec.cat) && !spec.cat.days.some(d => it.repeat.days.includes(d))) {
@@ -2127,14 +2503,14 @@ function saveReview(r) {
   r.updatedAt = nowIso();
   const i = S.reviews.findIndex(x => x.id === r.id);
   if (i >= 0) S.reviews[i] = r; else S.reviews.push(r);
-  persist([{ store: 'reviews', put: r }]);
+  return persist([{ store: 'reviews', put: r }]);
 }
 function queueReviewSave(r) { reviewDirty = r; clearTimeout(reviewTimer); reviewTimer = setTimeout(flushReviewSave, 600); const n = $('#savednote'); if (n) n.textContent = 'Saving…'; }
 function flushReviewSave() {
   clearTimeout(reviewTimer);
   if (!reviewDirty) return;
-  saveReview(reviewDirty); reviewDirty = null;
-  const n = $('#savednote'); if (n) n.textContent = Sync.active() ? 'Saved' : 'Saved on this device';
+  const p = saveReview(reviewDirty); reviewDirty = null;
+  p.then(ok => { const n = $('#savednote'); if (n && !reviewDirty) n.textContent = !ok ? 'Not saved yet' : Sync.active() ? 'Saved' : 'Saved on this device'; });
 }
 const fmtMonthDay = k => Game.parseDay(k).toLocaleDateString(undefined, { month: 'long', day: 'numeric' });
 // Check-ins by month: one series, so one hue; the best month carries the accent and its value (emphasis form).
@@ -2296,6 +2672,7 @@ function valueSheet(id) {
   const values = S.settings.coreValues || [];
   const existing = id ? values.find(v => v.id === id) : null;
   const d = existing ? JSON.parse(JSON.stringify(existing)) : { id: Game.newId(), name: '', questions: '', skillIds: [] };
+  const orig = existing ? JSON.parse(JSON.stringify(existing)) : null;
   return {
     kind: 'value', draft: d, title: existing ? 'Edit Value' : 'New Value', left: 'Cancel', right: 'Save',
     render() {
@@ -2315,9 +2692,14 @@ function valueSheet(id) {
     flush() { const n = $('#v-name'); if (n) d.name = n.value; const q = $('#v-q'); if (q) d.questions = q.value; },
     done() {
       if (!d.name.trim()) { toast('Give the value a name'); return false; }
-      const v = Game.normalizeCoreValue(Object.assign({}, d, { name: d.name.trim() }), new Set(S.skills.map(s => s.id)));
       const next = (S.settings.coreValues || []).slice(); // the current list: values added or removed elsewhere stay
-      const i = next.findIndex(x => x.id === v.id);
+      const i = next.findIndex(x => x.id === d.id);
+      // Only what you changed here, on top of the value as it is now.
+      const mine = Object.assign({}, d, { name: d.name.trim() }), edits = {};
+      for (const k of ['name', 'questions', 'skillIds']) if (!existing || JSON.stringify(mine[k]) !== JSON.stringify(orig[k])) edits[k] = mine[k];
+      if (!Object.keys(edits).length) return true;
+      if (orig && i >= 0 && Object.keys(edits).some(k => JSON.stringify(next[i][k]) !== JSON.stringify(orig[k]))) Replaced.covered('settings', S.settings, 'coreValues.' + d.id, orig, null);
+      const v = Game.normalizeCoreValue(Object.assign({}, i >= 0 ? next[i] : mine, edits), new Set(S.skills.map(s => s.id)));
       if (i >= 0) next[i] = v; else next.push(v);
       saveSettings({ coreValues: next });
       return true;
@@ -2358,15 +2740,20 @@ function habitDeleteSheet(id) {
 // ---------- quick add ("New Reminder") ----------
 // Title (tokens work), notes, list and due date. Return adds and keeps the sheet open for the next one.
 function quickAddSheet(catId) {
-  const tk = todayKey();
-  const d = { text: '', notes: '', categoryId: catById(catId) ? catId : defaultCategoryId(), due: null, added: [] };
+  let tk = todayKey();
+  const d = { text: Draft.get('qa-text'), notes: Draft.get('qa-notes'), categoryId: catById(catId) ? catId : defaultCategoryId(), due: null, added: [] };
+  const keep = () => { Draft.set('qa-text', d.text); Draft.set('qa-notes', d.notes); };
+  // Today and Tomorrow mean the day it is when you add, also when the day turned over with this open.
+  const newDay = () => { const now = todayKey(); if (now === tk) return; if (d.due === tk) d.due = now; else if (d.due === Game.addDays(tk, 1)) d.due = Game.addDays(now, 1); tk = now; };
   const parse = () => {
     const cat = catById(d.categoryId);
     return Game.parseQuickEntry(d.text, S.categories, tk, S.skills, { weeklyDay: isDayList(cat) ? Game.sortWeekdays(cat.days)[0] : undefined });
   };
   const sheet = {
     kind: 'quick-add', draft: d, title: 'New Reminder', left: 'Cancel', right: 'Add',
+    cancel() { d.text = ''; d.notes = ''; keep(); },
     render() {
+      newDay();
       const cats = sortedCats().map(c => `<option value="${c.id}" ${c.id === d.categoryId ? 'selected' : ''}>${esc(c.icon)} ${esc(c.name)}</option>`).join('');
       const custom = d.due && d.due !== tk && d.due !== Game.addDays(tk, 1);
       const dues = [['None', ''], ['Today', tk], ['Tomorrow', Game.addDays(tk, 1)]].map(([l, v]) => `<button class="${(d.due || '') === v ? 'on' : ''}" data-act="qa-due" data-v="${v}">${l}</button>`).join('') +
@@ -2382,9 +2769,9 @@ function quickAddSheet(catId) {
     mounted(root) {
       const t = root.querySelector('#qa-text');
       const hint = () => { const h = root.querySelector('#qa-hint'); if (!h) return; const p = parse(); h.textContent = p.text || p.tokens.length ? hintFor(p, {}) : ''; };
-      t.addEventListener('input', () => { d.text = t.value; hint(); });
+      t.addEventListener('input', () => { d.text = t.value; keep(); hint(); });
       t.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); if (sheet.add()) { Sheet.rerender(); const n = $('#qa-text'); if (n) n.focus(); } } });
-      root.querySelector('#qa-notes').addEventListener('input', e => { d.notes = e.target.value; });
+      root.querySelector('#qa-notes').addEventListener('input', e => { d.notes = e.target.value; keep(); });
       root.querySelector('#qa-cat').addEventListener('change', e => { d.categoryId = e.target.value; hint(); });
       const pick = root.querySelector('#qa-date'); pick.addEventListener('change', () => { if (pick.value) { d.due = pick.value; Sheet.rerender(); } });
       hint();
@@ -2392,6 +2779,7 @@ function quickAddSheet(catId) {
     },
     flush() { const t = $('#qa-text'); if (t) d.text = t.value; const n = $('#qa-notes'); if (n) d.notes = n.value; },
     add() {
+      newDay();
       const p = parse();
       if (!p.text) return false;
       const it = addItem({
@@ -2400,7 +2788,7 @@ function quickAddSheet(catId) {
         type: p.repeat ? 'habit' : 'task', repeat: p.repeat, timesPerDay: p.timesPerDay || 1,
         due: p.repeat ? null : (p.due || d.due || null)
       });
-      d.added.push(it.text); d.text = ''; d.notes = '';
+      d.added.push(it.text); d.text = ''; d.notes = ''; keep();
       return true;
     },
     done() {
@@ -2482,6 +2870,7 @@ async function renderSettings() {
       <div class="grp">
         <button class="fld tap" data-act="export" style="width:100%;text-align:left"><span class="l action">Export backup…</span><span class="v">${S.settings.lastBackupAt ? esc(relDate(S.settings.lastBackupAt)) : 'never'}</span></button>
         <button class="fld tap" data-act="import" style="width:100%;text-align:left"><span class="l action">Import backup…</span></button>
+        ${Replaced.list.length ? `<button class="fld tap" data-act="replaced-open" style="width:100%;text-align:left"><span class="l action">Replaced edits…</span><span class="v">${Replaced.list.length}</span></button>` : ''}
       </div>
       <div class="note">Export opens the share sheet: pick <b>Save to Files</b> → iCloud Drive. Import replaces everything with the file's contents. Your API key is never included.</div>
       <div class="group-h">AI</div>
@@ -2516,11 +2905,15 @@ const Sheet = {
   pop() { if (!this.stack.length) return; history.back(); },
   closeAll() { if (this.stack.length) history.go(-this.stack.length); },
   top() { return this.stack[this.stack.length - 1] || null; },
+  // Are you typing in the open sheet?
+  typing() { const a = document.activeElement; return !!(a && this.root.contains(a) && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && !['checkbox', 'button', 'radio'].includes(a.type)))); },
   shown: null,
   rerender() {
     const e = this.top();
     if (!e) { this.root.innerHTML = ''; this.shown = null; return; }
     // Re-rendering the same sheet keeps its scroll position (toggling a chip shouldn't jump to the top).
+    if (this.shown === e && e.keepTyped) e.keepTyped(); // a redraw never drops what you typed
+    const at = this.shown === e && this.typing() && document.activeElement.id ? { id: document.activeElement.id, a: document.activeElement.selectionStart, b: document.activeElement.selectionEnd } : null;
     const prevBody = this.root.querySelector('.sheet-body');
     const keepScroll = this.shown === e && prevBody ? prevBody.scrollTop : 0;
     const left = e.left === null ? '' : `<button class="navbtn" data-act="sheet-left">${esc(e.left || (this.stack.length > 1 ? 'Back' : 'Cancel'))}</button>`;
@@ -2530,9 +2923,12 @@ const Sheet = {
     this.shown = e;
     if (keepScroll) this.root.querySelector('.sheet-body').scrollTop = keepScroll;
     if (e.mounted) e.mounted(this.root);
+    const back = at && document.getElementById(at.id);
+    if (back && document.activeElement !== back) { back.focus({ preventScroll: true }); try { if (typeof at.a === 'number') back.setSelectionRange(at.a, at.b); } catch (x) { /* not a text field */ } }
   }
 };
 window.addEventListener('popstate', e => {
+  saveTyped();
   // Closing a sheet is a history step; a plain hash navigation also fires popstate (hashchange renders that one).
   const want = (e.state && e.state.sheet) || 0;
   let popped = false;
@@ -2541,13 +2937,17 @@ window.addEventListener('popstate', e => {
   if (popped && !Sheet.stack.length) render();
 });
 function flushSheetInputs() { const e = Sheet.top(); if (e && e.flush) e.flush(); }
+// Notes you're typing in an open item: saved half a second after you stop. The title too when you leave the app or the page redraws.
+let typedTimer = 0;
+function saveTyped() { clearTimeout(typedTimer); for (const e of Sheet.stack) if (e === Sheet.top() && e.keepTyped) e.keepTyped(); }
 
 // item detail sheet
 function itemSheet(id) {
   return {
     kind: 'item', id, title: 'Details', right: 'Done', left: Sheet.stack.length ? 'Back' : null,
     // Saves only what you changed in the fields, so an edit that synced in from another device meanwhile isn't undone.
-    flush() { const it = itemById(id); if (!it) return; const t = $('#f-text'), n = $('#f-notes'); const seen = this.seen || {}; const patch = {}; if (t && t.value.trim() && t.value.trim() !== seen.text && t.value.trim() !== it.text) patch.text = t.value.trim(); if (n && n.value !== seen.notes && n.value !== it.notes) patch.notes = n.value; if (Object.keys(patch).length) updateItem(id, patch); const sub = $('#f-newsub'); if (sub && sub.value.trim()) { addItem({ text: sub.value.trim(), parentId: id }); sub.value = ''; } },
+    keepTyped() { const it = itemById(id); if (!it || Sheet.shown !== this) return; const t = $('#f-text'), n = $('#f-notes'); const seen = this.seen || {}; const patch = {}; if (t && t.value.trim() && t.value.trim() !== seen.text && t.value.trim() !== it.text) patch.text = t.value.trim(); if (n && n.value !== seen.notes && n.value !== it.notes) patch.notes = n.value; if (Object.keys(patch).length) { for (const k of Object.keys(patch)) Replaced.covered('items', it, k, seen[k], patch[k]); updateItem(id, patch); Object.assign(seen, patch); } },
+    flush() { this.keepTyped(); const sub = $('#f-newsub'); if (sub && sub.value.trim() && itemById(id)) { addItem({ text: sub.value.trim(), parentId: id }); sub.value = ''; Draft.set('sub:' + id, ''); } },
     render() {
       const it = itemById(id); if (!it) return '<div class="empty">Item no longer exists</div>';
       this.seen = { text: it.text, notes: it.notes };
@@ -2595,15 +2995,16 @@ function itemSheet(id) {
     },
     mounted(root) {
       const sub = root.querySelector('#f-newsub');
-      if (sub) sub.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); const v = sub.value.trim(); if (!v) return; addItem({ text: v, parentId: id }); Sheet.rerender(); const n = root.querySelector('#f-newsub'); if (n) n.focus(); } });
+      if (sub) { sub.value = Draft.get('sub:' + id); sub.addEventListener('input', () => Draft.set('sub:' + id, sub.value)); }
+      if (sub) sub.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); const v = sub.value.trim(); if (!v) return; Draft.set('sub:' + id, ''); addItem({ text: v, parentId: id }); sub.value = ''; Sheet.rerender(); const n = root.querySelector('#f-newsub'); if (n) n.focus(); } });
       const due = root.querySelector('#f-due'); if (due) due.addEventListener('change', () => { updateItem(id, { due: due.value || null }); Sheet.rerender(); });
       const rem = root.querySelector('#f-rem'); if (rem) rem.addEventListener('change', () => { updateItem(id, { remindAt: Game.isTimeOfDay(rem.value) ? rem.value : null }); Sheet.rerender(); });
       const cat = root.querySelector('#f-cat'); if (cat) cat.addEventListener('change', () => { updateItem(id, { categoryId: cat.value || null }); Sheet.rerender(); refreshListBody(); });
       const skSel = root.querySelector('#f-skill'); if (skSel) skSel.addEventListener('change', () => { flushSheetInputs(); setItemSkill(id, skSel.value || null); Sheet.rerender(); refreshListBody(); });
+      for (const el of root.querySelectorAll('#f-notes')) el.addEventListener('input', () => { clearTimeout(typedTimer); typedTimer = setTimeout(saveTyped, 500); });
       const t = root.querySelector('#f-text'); if (t) t.addEventListener('change', () => { if (t.value.trim()) { updateItem(id, { text: t.value.trim() }); if (this.seen) this.seen.text = t.value.trim(); } });
       const n = root.querySelector('#f-notes'); if (n) n.addEventListener('change', () => { updateItem(id, { notes: n.value }); if (this.seen) this.seen.notes = n.value; });
     },
-    onClose() { }
   };
 }
 function categorySheet(id) {
@@ -2652,6 +3053,8 @@ function categorySheet(id) {
         if (draft.icon !== orig.icon) patch.icon = draft.icon;
         if (JSON.stringify(Game.normalizeDays(draft.days)) !== orig.days) patch.days = draft.days;
         if (draft.showOnPlanner !== orig.showOnPlanner) patch.showOnPlanner = draft.showOnPlanner;
+        const cur = catById(existing.id);
+        if (cur) for (const k of Object.keys(patch)) Replaced.covered('categories', cur, k, k === 'days' ? JSON.parse(orig.days) : orig[k], patch[k]);
         if (Object.keys(patch).length) updateCategory(existing.id, patch);
       } else addCategory(spec);
       return true;
@@ -2692,6 +3095,8 @@ function skillSheet(id) {
         if (draft.color !== orig.color) patch.color = draft.color;
         if (draft.icon !== orig.icon) patch.icon = draft.icon;
         if (draft.hint.trim() !== orig.hint) patch.hint = draft.hint;
+        const cur = skillById(existing.id);
+        if (cur) for (const k of Object.keys(patch)) Replaced.covered('skills', cur, k, orig[k], patch[k]);
         if (Object.keys(patch).length) updateSkill(existing.id, patch);
       } else addSkill({ name, color: draft.color, icon: draft.icon, hint: draft.hint });
       return true;
@@ -2709,6 +3114,7 @@ function achievementSheet(id) {
   const existing = id ? S.achievements.find(a => a.id === id) : null;
   const d = existing ? JSON.parse(JSON.stringify(existing)) : { id: Game.newId(), name: '', icon: '🏆', kind: 'count', metric: 'completions', scope: { type: 'all' }, threshold: 10, autoTier: true, seriesId: Game.newId(), tier: 1, unlockedAt: null, createdAt: nowIso() };
   const ctx = Game.achievementContext(gameState(), new Date());
+  const orig = existing ? JSON.parse(JSON.stringify(existing)) : null;
   return {
     kind: 'achievement', id, draft: d, title: existing ? Game.achievementName(existing) : 'New Achievement', right: existing && existing.unlockedAt ? 'Done' : 'Save',
     render() {
@@ -2758,6 +3164,10 @@ function achievementSheet(id) {
       if (d.kind === 'manual') { d.threshold = 1; d.autoTier = false; }
       if (d.kind === 'level') d.autoTier = false;
       const edits = { name: d.name, icon: d.icon, kind: d.kind, metric: d.metric, scope: d.scope, threshold: d.threshold, autoTier: d.autoTier };
+      // Only what you changed here, so a rule changed on another device while this was open stays.
+      if (orig) for (const k of Object.keys(edits)) if (JSON.stringify(edits[k]) === JSON.stringify(orig[k])) delete edits[k];
+      if (orig && !Object.keys(edits).length) return true;
+      if (orig && cur) for (const k of Object.keys(edits)) Replaced.covered('achievements', cur, k, orig[k], edits[k]);
       const rec = cur ? Object.assign({}, cur, edits) : d;
       if (rec.kind !== 'count') delete rec.metric;
       saveAchievement(rec);
@@ -2937,54 +3347,107 @@ async function exportBackup() {
 }
 async function importBackupFile(file) {
   let obj;
-  try { obj = JSON.parse(await file.text()); } catch (e) { toast('That file is not valid JSON'); return; }
+  try { obj = JSON.parse(await file.text()); } catch (e) { toast('That file is damaged or not a backup. Nothing was changed.', { ms: 5000 }); return; }
   const v = Game.validateBackup(obj, todayKey(), nowIso());
-  if (!v.ok) { toast(v.error, { ms: 4000 }); return; }
+  if (!v.ok) { toast(v.error, { ms: 6000 }); return; }
   const d = v.data;
   const linked = Sync.tracking(), synced = Sync.active();
-  if (!confirm(`Replace all current data${IS_BETA ? ' in the beta' : ''} with this backup?${linked ? `\n\nThis device syncs with ${Sync.st.email}, so this also replaces your synced data on every device${synced ? '' : ' the next time this device syncs'}.` : ''}\n\n${d.categories.length} lists · ${d.skills.length} skills · ${d.items.length} items · ${d.completions.length} completions`)) return;
-  if (synced) { try { await Sync.pull(); } catch (e) { /* offline: replace what this device knows about */ } }
-  await replaceAllData(d);
+  if (synced) { try { await Sync.pull(); } catch (e) { /* offline: the account is looked at again before anything goes up */ } }
+  const gone = Game.restoreLosses(S, d);
+  if (!confirm(`Replace all current data${IS_BETA ? ' in the beta' : ''} with this backup?${linked ? `\n\nThis device syncs with ${Sync.st.email}, so this also replaces your synced data on every device${synced ? '' : ' the next time this device syncs'}.` : ''}\n\nIn the backup: ${d.categories.length} lists · ${d.skills.length} skills · ${d.items.length} items · ${d.completions.length} check-offs.\n\n${gone.text ? `Here now and not in the backup, so they go: ${gone.text}.` : 'Everything here now is in the backup too.'}`)) return;
+  if (!await replaceAllData(d)) return;
+  toast(v.fromVersion < 2 ? 'Backup restored and sorted into skills' : v.fromVersion < Game.SCHEMA_VERSION ? 'Backup restored and upgraded' : 'Backup restored', { now: true });
   if (synced) Sync.soon(0);
-  toast(v.fromVersion < 2 ? 'Backup restored and sorted into skills' : v.fromVersion < Game.SCHEMA_VERSION ? 'Backup restored and upgraded' : 'Backup restored');
   runAchievementChecks();
   SkillAI.schedule(1500);
   go('#/');
   render();
 }
+// All of it is saved, or nothing changes. → true when it's done
 async function replaceAllData(d) {
   d.settings.onboarded = true;
-  S.categories = d.categories; S.skills = d.skills; S.items = d.items; S.completions = d.completions; S.achievements = d.achievements; S.reviews = d.reviews || []; S.settings = d.settings;
-  recompute();
-  const ops = ['categories', 'skills', 'items', 'completions', 'achievements', 'reviews', 'settings'].map(s => ({ store: s, clear: true }));
-  for (const c of S.categories) ops.push({ store: 'categories', put: c });
-  for (const s of S.skills) ops.push({ store: 'skills', put: s });
-  for (const i of S.items) ops.push({ store: 'items', put: i });
-  for (const c of S.completions) ops.push({ store: 'completions', put: c });
-  for (const a of S.achievements) ops.push({ store: 'achievements', put: a });
-  for (const r of S.reviews) ops.push({ store: 'reviews', put: r });
-  ops.push({ store: 'settings', put: S.settings });
-  await persist(ops);
+  try {
+    await Store.run(async () => {
+      const plan = Sync.restorePlan(d);
+      await Store.replaceAll(d, plan.meta, plan.secrets);
+      Sync.restore = plan.flag;
+    });
+  } catch (e) {
+    console.error('restore failed', e);
+    toast('The backup couldn’t be saved on this device, so nothing was changed. Is its storage full?', { ms: 6000, now: true });
+    return false;
+  }
+  Store.ok();
+  return true;
+}
+async function wipeDevice() {
+  await Store.run(() => DB.write(DB.STORES.map(s => ({ store: s, clear: true }))));
+  Draft.clear();
+  Store.tell('erased');
 }
 async function eraseAll() {
   const synced = Sync.signedIn();
   if (!confirm(`Erase all lists, items, history and settings on this device?${synced ? ' You’ll be signed out; your synced data stays in your account.' : ' Export a backup first if you want to keep anything.'}`)) return;
   if (!confirm('This cannot be undone. Erase everything on this device?')) return;
   if (synced) await Sync.signOut();
-  await persist(DB.STORES.map(s => ({ store: s, clear: true })), { silent: true });
+  try { await wipeDevice(); } catch (e) { toast('Couldn’t erase: ' + (e.message || e), { ms: 5000, now: true }); return; }
   location.hash = '';
   location.reload();
+}
+// Older values that a newer edit replaced (Settings): read them, copy them, or put one back.
+function replacedValue(x) {
+  const v = x.value;
+  if (x.field === null) return [v && (v.text || v.name), v && v.notes].filter(Boolean).join('\n');
+  if (v === null || v === undefined || v === '') return '(empty)';
+  if (x.field === 'skill') return (skillById(v[0]) || { name: 'None' }).name;
+  if (x.field === 'categoryId' || x.field === 'defaultCategoryId') return (catById(v) || { name: 'None' }).name;
+  if (x.field === 'repeat') return Game.repeatLabel(v);
+  if (x.field === 'days') return Game.listDaysLabel(v);
+  if (x.store === 'settings' && x.field.startsWith('coreValues.')) return `${v.name}\n${v.questions || ''}`.trim();
+  if (typeof v === 'boolean') return v ? 'On' : 'Off';
+  return typeof v === 'object' ? JSON.stringify(v) : String(v);
+}
+function replacedSheet() {
+  return {
+    kind: 'replaced', title: 'Replaced edits', left: 'Close', right: null, tall: true,
+    render() {
+      if (!Replaced.list.length) return '<div class="empty">Nothing was replaced</div>';
+      return `<div class="note" style="margin:0 0 12px;padding:0 4px">When the same thing changed in two places, the newer one stays. The other is kept here, on this device only.</div>` + Replaced.list.map((x, i) =>
+        `<div class="grp"><div class="fldc"><b>${esc(x.title)}</b><div class="srcnote" style="margin:2px 0 6px">${esc(x.field === null ? (x.side === 'here' ? 'Deleted on another device' : 'Changed elsewhere, deleted here') : Game.fieldLabel(x.store, x.field) || x.field)} · ${esc(new Date(x.at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}</div><div style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(replacedValue(x))}</div></div><button class="fld tap" data-act="replaced-back" data-i="${i}" style="width:100%;text-align:left"><span class="l action">Put this back</span></button></div>`).join('');
+    }
+  };
+}
+async function putBack(i) {
+  const x = Replaced.list[i]; if (!x) return;
+  const arr = x.store === 'settings' ? null : S[x.store];
+  let rec = x.store === 'settings' ? S.settings : arr.find(r => r.id === x.id);
+  if (x.field === null) {
+    if (!rec) { rec = JSON.parse(JSON.stringify(x.value)); arr.push(rec); } else Object.assign(rec, JSON.parse(JSON.stringify(x.value)));
+  } else {
+    if (!rec) { toast('That item was deleted since'); return; }
+    const cur = Game.toFields(x.store, rec)[x.field];
+    const next = Store.onTop(x.store, rec, Game.fromFields(x.store, x.id, { [x.field]: x.value === null ? undefined : x.value }), [x.field]);
+    for (const k of Object.keys(rec)) if (next[k] === undefined) delete rec[k];
+    Object.assign(rec, next);
+    if (x.field === 'skill') reassignSkill(rec, rec.skillId, rec.skillSource);
+    Replaced.list[i] = Object.assign({}, x, { value: cur === undefined ? null : cur, at: nowIso() }); // the one it replaces takes its place
+  }
+  if (x.field === null) Replaced.list.splice(i, 1);
+  const ok = await persist([{ store: x.store, put: rec }, { store: 'secrets', put: { id: 'replaced', list: Replaced.list } }]);
+  recompute();
+  if (ok) toast('Put back', { now: true });
+  render();
 }
 async function saveApiKey(v) {
   v = (v || '').trim();
   if (!v) return;
   S.apiKey = v;
-  await persist([{ store: 'secrets', put: { id: 'anthropicKey', value: v } }]);
+  if (!await persist([{ store: 'secrets', put: { id: 'anthropicKey', value: v } }])) return;
   toast('Key saved on this device');
   render();
   SkillAI.schedule(800);
 }
-async function clearApiKey() { S.apiKey = null; await persist([{ store: 'secrets', del: 'anthropicKey' }]); toast('Key removed'); render(); }
+async function clearApiKey() { S.apiKey = null; if (!await persist([{ store: 'secrets', del: 'anthropicKey' }])) return; toast('Key removed'); render(); }
 async function copyPastePrompt() {
   const text = Game.buildPastePrompt(sortedCats(), sortedSkills());
   try { await navigator.clipboard.writeText(text); toast('Prompt copied — paste it into a Claude chat or project'); }
@@ -3033,7 +3496,8 @@ const Sync = {
   st: null,              // { id:'syncState', deviceId, userId, email, url, cursor, initialized, lastSyncAt, lost }
   session: null,         // { id:'syncSession', access_token, refresh_token, expires_at (s), user: { id, email } }
   joining: null,         // { uid, email } while an account is being set up on this device (before it's linked)
-  settingsJson: '',      // shared settings as last saved or received, so only real changes get sent
+  restore: null,         // { id:'syncRestore', at }: a backup was restored here and the account hasn't been checked since
+  foreign: null,         // what other devices changed since then, while you choose
   status: 'off', error: null, running: false, again: false, timer: null, retryMs: 0, epoch: 0, needsUpdate: false,
   PAGE: 1000, BATCH: 400, OVERLAP_MS: 120000, TIMEOUT_MS: 30000,
 
@@ -3045,12 +3509,13 @@ const Sync = {
       persist([{ store: 'secrets', put: Object.assign({}, this.st) }], { silent: true });
     }
     this.meta = new Map(metaRows.map(m => [m.id, m]));
-    this.settingsJson = JSON.stringify(Game.syncedSettings(S.settings));
+    this.restore = secrets.find(s => s.id === 'syncRestore') || null;
     if (this.cfg && this.st.url && this.st.url !== this.cfg.url) {
       // config.js now points at a different Supabase project: sign in there and choose what to keep, like a new account.
       this.session = null; this.meta.clear();
       Object.assign(this.st, { url: null, userId: null, email: null, cursor: null, initialized: false, lastSyncAt: null, lost: false });
-      persist([{ store: 'secrets', del: 'syncSession' }, { store: 'syncmeta', clear: true }, { store: 'secrets', put: Object.assign({}, this.st) }], { silent: true });
+      this.restore = null;
+      persist([...metaRows.map(m => ({ store: 'syncmeta', del: m.id })), { store: 'secrets', del: 'syncSession' }, { store: 'secrets', del: 'syncRestore' }, { store: 'secrets', put: Object.assign({}, this.st) }], { silent: true });
     }
     if (this.session && !this.linked()) {
       // Signed in but never finished setting up (the app closed while choosing what to keep): start over at sign-in.
@@ -3067,44 +3532,36 @@ const Sync = {
   parkedCount() { let n = 0; for (const m of this.meta.values()) if (m.p && !m.d) n++; return n; },
   saveState() { return persist([{ store: 'secrets', put: Object.assign({}, this.st) }], { silent: true }); },
 
-  // Called by persist(): stamp every changed record and queue it. Returns the syncmeta writes to add to the same transaction.
-  track(ops) {
-    if (!this.tracking()) return [];
-    const now = Date.now(), touched = new Map();
-    const mark = (k, deleted) => {
-      const m = this.meta.get(k) || { id: k };
-      m.u = Game.syncStamp(m.u, now); m.d = 1; m.x = deleted ? 1 : 0; m.v = this.st.deviceId; m.p = 0;
-      this.meta.set(k, m); touched.set(k, m);
-    };
-    for (const o of ops) {
-      if (!Game.SYNC_STORES.includes(o.store)) continue;
-      if (o.clear) {
-        if (o.store === 'settings') continue; // one record, always written straight back
-        for (const m of [...this.meta.values()]) if (!m.x && m.id.startsWith(o.store + ':')) mark(m.id, true);
-      } else if (o.del !== undefined) mark(Game.syncKey(o.store, o.del), true);
-      else if (o.store === 'settings') {
-        const json = JSON.stringify(Game.syncedSettings(o.put));
-        const m = this.meta.get('settings:settings');
-        if (json !== this.settingsJson || !m || m.x) { this.settingsJson = json; mark('settings:settings', false); }
-      } else if (o.put && o.put.id !== undefined) mark(Game.syncKey(o.store, o.put.id), false);
-    }
-    if (touched.size) this.soon();
-    return [...touched.values()].map(m => ({ store: 'syncmeta', put: Object.assign({}, m) }));
+  // Another tab signed in or out, or restored a backup: this tab follows.
+  fromOtherTab(secrets) {
+    const st = secrets.find(s => s.id === 'syncState'), ses = secrets.find(s => s.id === 'syncSession') || null;
+    this.restore = secrets.find(s => s.id === 'syncRestore') || null;
+    if (!st || this.joining) return;
+    if (st.userId !== this.st.userId || !ses !== !this.session) { this.epoch++; clearTimeout(this.timer); }
+    this.st = st; this.session = ses;
+    if (!this.active()) this.status = !this.cfg ? 'off' : st.lost ? 'expired' : 'signed-out';
+    else if (['off', 'expired', 'signed-out'].includes(this.status)) this.status = 'idle';
   },
-  markAll(keys) {
-    const now = Date.now(), ops = [];
-    for (const k of keys) {
-      const m = this.meta.get(k) || { id: k };
-      m.u = Game.syncStamp(m.u, now); m.d = 1; m.x = 0; m.v = this.st.deviceId; m.p = 0;
-      this.meta.set(k, m); ops.push({ store: 'syncmeta', put: Object.assign({}, m) });
-    }
-    return ops;
+  // syncmeta rows for records that all go up as they are now.
+  metaFor(keys, known) {
+    const now = Date.now();
+    return keys.map(k => Game.stampEdit(known ? known.get(k) : null, k, { created: true }, this.st.deviceId, now));
   },
-  allLocalKeys() {
+  keysOf(state) {
     const keys = [];
-    for (const store of Game.SYNC_STORES) if (store !== 'settings') for (const r of S[store]) keys.push(Game.syncKey(store, r.id));
+    for (const store of Game.SYNC_STORES) if (store !== 'settings') for (const r of state[store] || []) keys.push(Game.syncKey(store, r.id));
     keys.push('settings:settings');
     return keys;
+  },
+  // A restore on a linked device: everything in the backup goes up as new, everything else becomes a delete. The flag
+  // has the next sync look at the whole account first, so it ends as the backup or as the account, never a mix.
+  restorePlan(d) {
+    if (!this.tracking()) return { meta: [], secrets: [], flag: null };
+    const keys = this.keysOf(d), have = new Set(keys), now = Date.now();
+    const meta = this.metaFor(keys, this.meta);
+    for (const m of this.meta.values()) if (!have.has(m.id)) meta.push(m.x && !m.d ? m : Game.stampEdit(m, m.id, { deleted: true }, this.st.deviceId, now));
+    const flag = { id: 'syncRestore', at: now };
+    return { meta, secrets: [flag], flag };
   },
 
   // ----- network -----
@@ -3181,29 +3638,35 @@ const Sync = {
   // ----- push / pull -----
   async push(opts, ep) {
     for (let guard = 0; guard < 100; guard++) {
-      const batch = [];
-      for (const m of this.meta.values()) { if (m.d) { batch.push(m); if (batch.length >= this.BATCH) break; } }
-      if (!batch.length) return;
-      const items = this.rowsFor(batch);
-      if (items.length) await this.pushRows(items, opts, ep);
+      const items = await this.waiting(ep);
+      if (!items.length) return;
+      await this.pushRows(items, opts, ep);
     }
   },
-  rowsFor(batch) {
-    const maps = {};
-    const find = (store, id) => {
-      if (store === 'settings') return Game.syncedSettings(S.settings);
-      if (!S[store]) return null;
-      if (!maps[store]) maps[store] = new Map(S[store].map(r => [r.id, r]));
-      return maps[store].get(id) || null;
-    };
-    const out = [];
-    for (const m of batch) {
-      const k = Game.splitSyncKey(m.id);
-      if (!k || k.id.length > 200 || !/^[a-z_]{1,40}$/.test(k.store)) { this.park(m, 'id the cloud can’t store'); continue; }
-      const data = m.x ? null : find(k.store, k.id);
-      out.push({ key: m.id, u: m.u, row: { store: k.store, id: k.id, data: data ? Game.cleanForSync(data) : null, deleted: !data, updated_at: m.u, device: m.v || this.st.deviceId, schema_version: Game.SCHEMA_VERSION } });
-    }
-    return out;
+  // The next batch to upload, read from what is saved, so nothing unsaved (or saved by another tab since) goes up wrong.
+  waiting(ep) {
+    return Store.run(async () => {
+      if (!await Store.flush()) throw syncErr('storage', 'This device couldn’t save your last changes, so they wait here.');
+      if (ep !== undefined && ep !== this.epoch) throw syncErr('cancelled', 'Stopped.');
+      const batch = [];
+      for (const m of this.meta.values()) { if (m.d) { batch.push(m.id); if (batch.length >= this.BATCH) break; } }
+      if (!batch.length) return [];
+      const ks = batch.map(Game.splitSyncKey), reads = [];
+      batch.forEach((id, i) => { reads.push(['syncmeta', id], [ks[i] && Game.SYNC_STORES.includes(ks[i].store) ? ks[i].store : 'settings', ks[i] ? ks[i].id : '']); });
+      const got = await DB.tx(['syncmeta', ...Game.SYNC_STORES], 'readonly', reads);
+      const out = [];
+      for (let i = 0; i < batch.length; i++) {
+        const m = got[i * 2], raw = got[i * 2 + 1], k = ks[i];
+        if (!m) { this.meta.delete(batch[i]); continue; }
+        this.meta.set(m.id, m);
+        if (!m.d) continue;
+        if (!k || k.id.length > 200 || !/^[a-z_]{1,40}$/.test(k.store)) { this.park(m, 'id the cloud can’t store'); continue; }
+        // A record that is missing without having been deleted never turns into a delete in the cloud.
+        if (!m.x && !raw) { this.park(m, 'missing on this device'); continue; }
+        out.push({ key: m.id, u: m.u, row: Game.rowFor(k.store, k.id, m.x ? null : Store.clean(k.store, raw), m, this.st.deviceId) });
+      }
+      return out;
+    });
   },
   async pushRows(items, opts, ep) {
     const body = { p_rows: items.map(x => x.row) };
@@ -3230,15 +3693,23 @@ const Sync = {
       throw syncErr('server', 'Supabase sent an unexpected reply. Run the latest supabase/setup.sql, or check for a network filter.');
     }
     if (ep !== undefined && ep !== this.epoch) throw syncErr('cancelled', 'Stopped.');
-    const ops = [];
-    for (const x of items) { const cur = this.meta.get(x.key); if (cur && cur.d && cur.u === x.u) { cur.d = 0; cur.p = 0; ops.push({ store: 'syncmeta', put: Object.assign({}, cur) }); } }
-    if (ops.length) await persist(ops, { silent: true });
-    if (res.refused.length) await this.applyRows(res.refused, ep); // the cloud had newer edits: take them
+    // Refused: the cloud holds another version (theirs is merged below), or this very one from a reply that got lost.
+    const other = res.refused.filter(r => { const x = items.find(i => i.row.store === r.store && i.row.id === r.id); return !(x && x.u === Number(r.updated_at) && x.row.device === r.device); });
+    const refused = new Set(other.map(r => Game.syncKey(r.store, r.id)));
+    const sent = items.filter(x => !refused.has(x.key));
+    await Store.run(async () => {
+      const metas = await DB.tx(['syncmeta'], 'readwrite', sent.map(x => ['syncmeta', x.key]), (got, a) => sent.map((x, i) => {
+        const m = got[i]; if (!m || m.u < x.u) return null;
+        const next = Game.uploaded(m, x.u); a.put('syncmeta', next); return next;
+      }));
+      for (const m of metas) if (m) this.meta.set(m.id, m);
+    });
+    if (other.length) await this.applyRows(other, ep); // the cloud had newer edits: put both together
   },
   park(m, why) {
     if (!m) return;
-    m.d = 0; m.p = 1;
-    persist([{ store: 'syncmeta', put: Object.assign({}, m) }], { silent: true });
+    m = Object.assign({}, m, { d: 0, p: 1 }); this.meta.set(m.id, m);
+    persist([{ store: 'syncmeta', put: m }], { silent: true });
     console.warn('sync: set aside', m.id, why || '');
   },
   // Pages through the account's changes since `sinceIso` (null: everything), oldest first.
@@ -3261,69 +3732,109 @@ const Sync = {
     // A 2-minute overlap catches writes that were still committing during the last pull.
     const since = this.st.cursor ? new Date(Date.parse(this.st.cursor) - this.OVERLAP_MS).toISOString() : null;
     const { rows, newest } = await this.fetchChanges(since, ep);
-    await this.applyRows(rows, ep);
-    if (newest && (!this.st.cursor || Date.parse(newest) > Date.parse(this.st.cursor))) { this.st.cursor = newest; await this.saveState(); }
+    await this.applyRows(rows, ep); // throws when it can't be saved: then the position below stays, and it all comes again
+    if (newest && (!this.st.cursor || Date.parse(newest) > Date.parse(this.st.cursor))) { const was = this.st.cursor; this.st.cursor = newest; if (!await this.saveState()) { this.st.cursor = was; throw syncErr('storage', 'This device couldn’t save.'); } }
     return rows.length;
   },
-  // Apply other devices' records where they're newer than this device's copy. opts.replace: this device's copy is
-  // replaced wholesale (first download), in the same transaction.
-  async applyRows(rows, ep, opts) {
-    const replace = !!(opts && opts.replace);
-    if (!rows.length && !replace) return 0;
+  // Put other devices' records together with this device's, field by field (Game.mergeRow), in one transaction.
+  async applyRows(rows, ep) {
+    if (!rows.length) return 0;
     if (rows.some(r => Number(r.schema_version) > Game.SCHEMA_VERSION)) throw syncErr('update', 'Another device has a newer version of the app. Update this one to keep syncing.');
-    if (ep !== undefined && ep !== this.epoch) throw syncErr('cancelled', 'Stopped.');
-    flushReviewSave(); // a review you're typing is saved first, so it counts as your newest edit
-    const tk = todayKey(), ops = [], idx = {}, touched = new Set();
-    if (replace) {
-      for (const s of Game.SYNC_STORES) if (s !== 'settings') { S[s] = []; ops.push({ store: s, clear: true }); }
-      this.meta.clear(); ops.push({ store: 'syncmeta', clear: true });
-    }
-    const index = store => idx[store] || (idx[store] = new Map(S[store].map((r, i) => [r.id, i])));
-    let settingsChanged = false;
-    for (const r of rows) {
+    flushReviewSave(); saveTyped(); // what you're typing is saved first, so it counts as your newest edit
+    return Store.run(async () => {
+      if (!await Store.flush()) throw syncErr('storage', 'This device couldn’t save your last changes, so syncing waits.');
+      if (ep !== undefined && ep !== this.epoch) throw syncErr('cancelled', 'Stopped.');
+      const list = rows.filter(r => r && Game.SYNC_STORES.includes(r.store) && r.id !== undefined && r.id !== null && !(r.store === 'settings' && (r.deleted || !r.data)));
+      if (!list.length) return 0;
+      const tk = todayKey(), now = Date.now(), device = this.st.deviceId, all = list.length > 300;
+      const stores = [...new Set(list.map(r => r.store))];
+      const reads = [['secrets', 'rev'], ['secrets', 'replaced']];
+      if (all) reads.push(['syncmeta'], ...stores.map(s => [s]));
+      else for (const r of list) reads.push([r.store, r.store === 'settings' ? 'settings' : String(r.id)], ['syncmeta', Game.syncKey(r.store, r.id)]);
+      let res;
       try {
-        if (!Game.SYNC_STORES.includes(r.store) || r.id === undefined || r.id === null) continue;
-        const k = Game.syncKey(r.store, r.id);
-        const incoming = { u: Number(r.updated_at) || 0, v: r.device || '' };
-        if (!Game.syncNewer(incoming, this.meta.get(k))) continue;
-        if (r.store === 'settings') {
-          if (!r.deleted && r.data) {
-            Object.assign(S.settings, Game.normalizeSyncedSettings(r.data));
-            this.settingsJson = JSON.stringify(Game.syncedSettings(S.settings));
-            ops.push({ store: 'settings', put: S.settings });
-            settingsChanged = true;
-          }
-        } else if (r.deleted || !r.data) {
-          const i = index(r.store).get(r.id);
-          if (i !== undefined) { S[r.store].splice(i, 1); idx[r.store] = null; ops.push({ store: r.store, del: r.id }); }
-        } else {
-          const rec = Game.normalizeRecord(r.store, r.data, r.id, tk);
-          if (!rec) continue;
-          const i = index(r.store).get(rec.id);
-          if (i !== undefined) S[r.store][i] = rec;
-          else { S[r.store].push(rec); index(r.store).set(rec.id, S[r.store].length - 1); }
-          ops.push({ store: r.store, put: rec });
-        }
-        const m = { id: k, u: incoming.u, d: 0, x: r.deleted ? 1 : 0, v: incoming.v };
-        this.meta.set(k, m); ops.push({ store: 'syncmeta', put: m });
-        touched.add(k);
-      } catch (e) { console.warn('sync: skipped a record it couldn’t read', r && r.store, r && r.id, e); }
-    }
-    if (ops.length) await persist(ops, { silent: true });
-    if (touched.size || replace) this.afterRemote(touched, settingsChanged);
-    return touched.size;
+        res = await DB.tx([...stores, 'syncmeta', 'secrets'], 'readwrite', reads, (got, a) => {
+          const metas = all ? new Map(got[2].map(m => [m.id, m])) : null, recs = all ? Object.fromEntries(stores.map((s, i) => [s, new Map(got[3 + i].map(r => [r.id, r]))])) : null;
+          const out = [], lost = [];
+          list.forEach((r, i) => {
+            const id = r.store === 'settings' ? 'settings' : String(r.id), key = Game.syncKey(r.store, id);
+            const raw = all ? recs[r.store].get(id) : got[2 + i * 2], m = (all ? metas.get(key) : got[3 + i * 2]) || null;
+            let g = null;
+            try { g = Game.mergeRow(r.store, Store.clean(r.store, raw), m, r, device, now, tk); }
+            catch (e) { console.warn('sync: skipped a record it couldn’t read', r.store, r.id, e); return; }
+            if (!g) return;
+            let rec = g.rec;
+            if (r.store === 'settings') rec = Object.assign({}, raw || S.settings, rec, { id: 'settings' }); // the rest of the settings is this device's own
+            if (rec) a.put(r.store, rec); else if (raw) a.del(r.store, id);
+            a.put('syncmeta', g.meta);
+            out.push({ key, store: r.store, id, rec, meta: g.meta });
+            for (const l of g.lost) lost.push(Object.assign({ store: r.store, id }, l));
+          });
+          if (out.length) Store.bump(got[0], a);
+          return { out, told: lost.length ? keepLost(lost, a, got[1], out) : null };
+        });
+      } catch (e) { throw syncErr('storage', 'This device couldn’t save what came in: ' + ((e && e.message) || e)); }
+      const touched = Store.adopt(res.out);
+      if (res.told) Replaced.add(res.told);
+      if (res.out.length) Store.tell(res.out.map(x => x.key));
+      if (Store.stale) await Store.reload();
+      if (touched.size) afterStore(touched, { fromSync: true });
+      return touched.size;
+    });
   },
-  afterRemote(touched) {
-    recompute();
-    if (touched && [...touched].some(k => k.startsWith('completions:') || k.startsWith('items:') || k.startsWith('settings:'))) Desk.queue(); // synced check-offs reach the desk too
-    if (!booted || !S.settings.onboarded) return;
-    const top = Sheet.top();
-    if (!top) { softRender(); return; }
-    if (route().view === 'list') refreshListBody();
-    // An item open in a sheet that changed on another device shows the new version, unless you're typing in it.
-    const a = document.activeElement;
-    const typing = a && Sheet.root.contains(a) && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && !['checkbox', 'button', 'radio'].includes(a.type)));
-    if (top.kind === 'item' && touched && touched.has('items:' + top.id) && !typing) Sheet.rerender();
+  // After a restore: look at the whole account before anything goes up. Nothing changed elsewhere: the backup replaces
+  // it. Something did: ask (the backup, or the account), and sync waits for the answer. → true when syncing can go on
+  async settleRestore(ep, choice) {
+    if (!this.restore) return true;
+    const { rows, newest } = await this.fetchChanges(null, ep);
+    const changed = rows.filter(r => {
+      const m = this.meta.get(Game.syncKey(r.store, r.id)), v = m && Game.metaView(m);
+      if (v && v.su !== null && v.su === Number(r.updated_at) && v.sv === String(r.device || '').slice(0, 8)) return false;
+      if (r.device === this.st.deviceId) return false;
+      return !(r.deleted && !(m && !m.x)); // deleted there and not in the backup: the same answer either way
+    });
+    if (changed.length && !choice) { this.foreign = changed; return false; }
+    if (choice === 'account') { await this.takeAccount(rows, newest); this.foreign = null; return true; }
+    await Store.run(async () => {
+      const now = Date.now(), up = [];
+      for (const r of rows) {
+        const key = Game.syncKey(r.store, r.id), m = this.meta.get(key), v = m ? Game.metaView(m) : null;
+        if (r.deleted && (!m || m.x)) continue;
+        if (m && Number(m.u) > Number(r.updated_at) && v) { up.push(Object.assign({}, m, { su: Number(r.updated_at), sv: String(r.device || '').slice(0, 8) })); continue; }
+        const past = { id: key, u: Number(r.updated_at), v: r.device, d: 0 };
+        up.push(Game.stampEdit(past, key, m && !m.x ? { created: true } : { deleted: true }, this.st.deviceId, now));
+      }
+      await DB.tx(['syncmeta', 'secrets'], 'readwrite', [], (_, a) => { for (const m of up) a.put('syncmeta', m); a.del('secrets', 'syncRestore'); });
+      for (const m of up) this.meta.set(m.id, m);
+      this.restore = null; this.foreign = null;
+    });
+    return true;
+  },
+  // This device becomes a copy of the account.
+  async takeAccount(rows, newest, over) {
+    const tk = todayKey(), next = { categories: [], skills: [], items: [], completions: [], achievements: [], reviews: [] }, meta = [];
+    const settings = Object.assign({}, S.settings, over && over.settings);
+    for (const r of rows) {
+      if (!Game.SYNC_STORES.includes(r.store)) continue;
+      const g = Game.mergeRow(r.store, null, null, r, this.st.deviceId, 0, tk);
+      if (!g) continue;
+      if (r.store === 'settings') { if (g.rec) { Object.assign(settings, Game.normalizeSyncedSettings(g.rec)); meta.push(g.meta); } continue; }
+      if (g.rec) next[r.store].push(g.rec);
+      meta.push(g.meta);
+    }
+    const seeds = [];
+    if (!next.categories.length && !next.skills.length) {
+      // An empty account: start it with the starter list, skills and achievements.
+      const t = nowIso();
+      next.categories = Game.seedLists(t); next.skills = Game.seedSkills(t); next.achievements = Game.seedAchievements(t);
+      seeds.push(...this.keysOf(next));
+    }
+    next.settings = settings;
+    const st = Object.assign({}, this.st, over && over.link, { cursor: newest });
+    const known = new Map(meta.map(m => [m.id, m]));
+    for (const m of this.metaFor(seeds, known)) known.set(m.id, m);
+    await Store.run(() => Store.replaceAll(next, [...known.values()], [st, { id: 'syncRestore', gone: true }]));
+    Object.assign(this.st, st); this.restore = null;
   },
 
   // ----- running -----
@@ -3341,11 +3852,17 @@ const Sync = {
     this.running = true;
     this.setStatus('syncing');
     try {
-      let pushErr = null;
-      try { await this.push(opts, ep); }
-      catch (e) { if (['offline', 'auth', 'update', 'cancelled', 'config'].includes(e.kind)) throw e; pushErr = e; } // still pull
-      if (!(opts && opts.pushOnly)) { await this.pull(ep); if (!pushErr) await this.push(undefined, ep); }
-      if (pushErr) throw pushErr;
+      await Store.run(() => Store.check());
+      if (ep !== this.epoch || !this.active()) throw syncErr('cancelled', 'Stopped.');
+      if (this.restore && !await this.settleRestore(ep)) { this.setStatus('choose'); askRestore(); return false; }
+      // Others' changes first, so what goes up already holds them. Leaving the app: there's only time to send.
+      let pullErr = null;
+      if (!(opts && opts.pushOnly)) {
+        try { await this.pull(ep); }
+        catch (e) { if (['offline', 'auth', 'update', 'cancelled', 'config', 'storage'].includes(e.kind)) throw e; pullErr = e; } // still push
+      }
+      await this.push(opts, ep);
+      if (pullErr) throw pullErr;
       this.st.lastSyncAt = nowIso();
       await this.saveState();
       this.retryMs = 0; this.error = null;
@@ -3369,12 +3886,12 @@ const Sync = {
     }
   },
   // Leaving the app: send what's waiting right away (keepalive lets the request finish in the background).
-  flushNow() { if (this.active() && this.pendingCount() && !this.running) this.run({ pushOnly: true, keepalive: true }); },
+  flushNow() { if (this.active() && !this.restore && (this.pendingCount() || Store.queue.size) && !this.running) this.run({ pushOnly: true, keepalive: true }); },
   setStatus(s) {
     const was = this.status;
     this.status = s;
     const el = $('#syncstatus'); if (el) el.textContent = this.statusText();
-    const loud = x => x === 'expired' || x === 'update';
+    const loud = x => x === 'expired' || x === 'update' || x === 'choose';
     if (loud(was) !== loud(s) && booted && !Sheet.top()) softRender();
   },
   statusText() {
@@ -3386,6 +3903,7 @@ const Sync = {
       case 'synced': return 'Synced ' + (this.st.lastSyncAt ? agoText(this.st.lastSyncAt) : '') + aside;
       case 'idle': return (this.st.lastSyncAt ? 'Synced ' + agoText(this.st.lastSyncAt) : 'Ready') + waiting + aside;
       case 'offline': return 'Offline' + waiting;
+      case 'choose': return 'Waiting for your choice';
       case 'expired': return 'Signed out. Sign in again to keep syncing.';
       case 'update': return 'Update the app to keep syncing.';
       case 'error': return 'Couldn’t sync: ' + (this.error || 'unknown error');
@@ -3431,48 +3949,18 @@ const Sync = {
     try {
       const link = { userId: jn.uid, email: jn.email, url: this.cfg.url, lost: false, initialized: true, lastSyncAt: null };
       if (plan === 'upload') {
-        this.meta.clear();
-        Object.assign(this.st, link, { cursor: null });
-        await persist([{ store: 'syncmeta', clear: true }].concat(this.markAll(this.allLocalKeys()), [{ store: 'secrets', put: Object.assign({}, this.st) }]), { silent: true });
+        const st = Object.assign({}, this.st, link, { cursor: null });
+        await Store.run(async () => {
+          if (!await Store.flush()) throw syncErr('storage', 'This device couldn’t save.');
+          await Store.replaceAll(S, this.metaFor(this.keysOf(S)), [st, { id: 'syncRestore', gone: true }]);
+        });
+        Object.assign(this.st, st); this.restore = null;
       } else if (plan === 'download' || plan === 'switch') {
         const { rows, newest } = await this.fetchChanges(null); // everything is fetched before anything here changes
-        if (plan === 'switch') Object.assign(S.settings, Game.syncedSettings(Game.defaultSettings(nowIso())));
-        await this.applyRows(rows, undefined, { replace: true });
-        const upload = [];
-        if (!S.categories.length && !S.skills.length) {
-          // An empty account: start it with the starter list, skills and achievements.
-          const t = nowIso();
-          S.categories = Game.seedLists(t); S.skills = Game.seedSkills(t); S.achievements = Game.seedAchievements(t);
-          await persist([...S.categories.map(c => ({ store: 'categories', put: c })), ...S.skills.map(x => ({ store: 'skills', put: x })), ...S.achievements.map(a => ({ store: 'achievements', put: a }))], { silent: true });
-          upload.push(...this.allLocalKeys());
-        }
-        Object.assign(this.st, link, { cursor: newest });
-        await persist(this.markAll(upload).concat([{ store: 'settings', put: S.settings }, { store: 'secrets', put: Object.assign({}, this.st) }]), { silent: true });
-        recompute();
+        await this.takeAccount(rows, newest, { link, settings: plan === 'switch' ? Game.syncedSettings(Game.defaultSettings(nowIso())) : null });
       } else if (plan === 'merge') {
         const { rows, newest } = await this.fetchChanges(null);
-        const live = rows.filter(r => !r.deleted && r.data);
-        const cloudKeys = new Set(rows.map(r => Game.syncKey(r.store, r.id)));
-        const seedKeys = new Set(live.filter(r => r.store === 'achievements' && r.data.seedKey).map(r => r.data.seedKey));
-        const reviewTimes = new Map(live.filter(r => r.store === 'reviews').map(r => [r.id, r.data.updatedAt || null]));
-        const plan2 = Game.mergePlan(S, cloudKeys, seedKeys, reviewTimes);
-        const localValues = (S.settings.coreValues || []).slice();
-        if (plan2.drop.length) {
-          const ids = new Set(plan2.drop.map(d => d.id));
-          S.achievements = S.achievements.filter(a => !ids.has(a.id));
-          await persist(plan2.drop.map(d => ({ store: d.store, del: d.id })), { silent: true });
-        }
-        this.meta.clear();
-        await persist([{ store: 'syncmeta', clear: true }], { silent: true });
-        const keep = new Set(plan2.keepLocal);
-        await this.applyRows(rows.filter(r => !keep.has(Game.syncKey(r.store, r.id))));
-        const upload = plan2.upload.concat(plan2.keepLocal);
-        const values = Game.mergeCoreValues(S.settings.coreValues || [], localValues);
-        if (values.length !== (S.settings.coreValues || []).length || !rows.some(r => r.store === 'settings')) { S.settings.coreValues = values; upload.push('settings:settings'); }
-        this.settingsJson = JSON.stringify(Game.syncedSettings(S.settings));
-        Object.assign(this.st, link, { cursor: newest });
-        await persist(this.markAll(upload).concat([{ store: 'settings', put: S.settings }, { store: 'secrets', put: Object.assign({}, this.st) }]), { silent: true });
-        recompute();
+        await this.mergeAccount(rows, newest, link);
       } else throw syncErr('auth', 'Unknown choice.');
     } catch (e) {
       await this.abandonJoin();
@@ -3481,6 +3969,43 @@ const Sync = {
     this.joining = null;
     this.retryMs = 0; this.needsUpdate = false;
     await this.run();
+  },
+  // First sign-in, both have data: the account's records, plus this device's own.
+  async mergeAccount(rows, newest, link) {
+    const tk = todayKey();
+    const got = rows.filter(r => Game.SYNC_STORES.includes(r.store)).map(r => [r, Game.mergeRow(r.store, null, null, r, this.st.deviceId, 0, tk)]).filter(x => x[1]);
+    const live = got.filter(([r, g]) => g.rec && r.store !== 'settings');
+    const cloud = new Map(live.map(([r, g]) => [Game.syncKey(r.store, r.id), g.rec]));
+    const seedKeys = new Set(live.filter(([r, g]) => r.store === 'achievements' && g.rec.seedKey).map(([, g]) => g.rec.seedKey));
+    const reviewTimes = new Map(live.filter(([r]) => r.store === 'reviews').map(([r, g]) => [r.id, g.rec.updatedAt || null]));
+    await Store.run(async () => {
+      if (!await Store.flush()) throw syncErr('storage', 'This device couldn’t save.');
+      const here = JSON.parse(JSON.stringify(gameState()));
+      const plan = Game.mergePlan(here, new Set(rows.map(r => Game.syncKey(r.store, r.id))), seedKeys, reviewTimes, { cloud });
+      const mine = new Map(); for (const s of Game.SYNC_STORES) if (s !== 'settings') for (const r of here[s]) mine.set(Game.syncKey(s, r.id), r);
+      const next = { categories: [], skills: [], items: [], completions: [], achievements: [], reviews: [] };
+      const metas = new Map(got.map(([, g]) => [g.meta.id, g.meta])), up = plan.upload.concat(plan.keepLocal), lost = [];
+      const keep = new Set(plan.keepLocal);
+      for (const [r, g] of live) if (!keep.has(Game.syncKey(r.store, r.id))) next[r.store].push(g.rec);
+      for (const k of up) next[Game.splitSyncKey(k).store].push(mine.get(k));
+      const uploadIds = new Set(plan.upload);
+      for (const id of plan.copyLists) {
+        // Changed here and in the account: yours comes along as a list of its own, with this device's items in it.
+        const c = Object.assign({}, mine.get('categories:' + id), { id: Game.newId(), sortOrder: next.categories.reduce((m, x) => Math.max(m, x.sortOrder), 0) + 1 });
+        next.categories.push(c); up.push('categories:' + c.id);
+        for (const it of next.items) if (it.categoryId === id && uploadIds.has('items:' + it.id)) it.categoryId = c.id;
+        for (const x of next.completions) if (x.categoryId === id && uploadIds.has('completions:' + x.id)) x.categoryId = c.id;
+      }
+      for (const k of plan.replaced) { const x = Game.splitSyncKey(k), rec = mine.get(k); if (rec) lost.push({ at: nowIso(), store: x.store, id: x.id, field: null, value: rec, side: 'other', title: rec.name || 'Item' }); }
+      const cs = got.find(([r]) => r.store === 'settings');
+      next.settings = Object.assign({}, here.settings, cs ? Game.normalizeSyncedSettings(cs[1].rec) : null);
+      const values = Game.mergeCoreValues(next.settings.coreValues || [], here.settings.coreValues || []);
+      if (!cs || values.length !== (next.settings.coreValues || []).length) { next.settings.coreValues = values; up.push('settings:settings'); }
+      for (const m of this.metaFor(up, metas)) metas.set(m.id, m);
+      const st = Object.assign({}, this.st, link, { cursor: newest }), list = lost.concat(Replaced.list).slice(0, 80);
+      await Store.replaceAll(next, [...metas.values()], [st, { id: 'syncRestore', gone: true }].concat(lost.length ? [{ id: 'replaced', list }] : []));
+      Object.assign(this.st, st); this.restore = null; Replaced.list = list;
+    });
   },
   async abandonJoin() { this.joining = null; await this.signOut(); },
   async dropSession(lost) {
@@ -3516,6 +4041,7 @@ var Desk = {
   cfg: null,  // { id:'deskHub', url, key }
   st: null,   // { id:'deskState', rx, applied: { cmdId: ms }, acks: [cmdId], sig, okAt, err }
   t: 0, busy: false, again: false, passing: false,
+  expecting: false, // a desk uncheck waits for its check-off to arrive
   DEBOUNCE_MS: 1500, TIMEOUT_MS: 15000,
   STORES: new Set(['items', 'completions']),
   blankState() { return { id: 'deskState', rx: 0, applied: {}, acks: [], sig: null, okAt: null, err: null }; },
@@ -3544,7 +4070,7 @@ var Desk = {
     const ops = [{ store: 'secrets', put: Object.assign({}, next) }];
     if (next.url !== prev.url) { this.st = this.blankState(); ops.push({ store: 'secrets', put: this.blankState() }); }
     this.cfg = next;
-    await persist(ops, { silent: true });
+    if (!await persist(ops, { silent: true })) return { ok: false, error: 'Not saved. The link wasn’t stored on this device.' };
     return { ok: true, changed: true };
   },
   async unlink() {
@@ -3621,12 +4147,14 @@ var Desk = {
     const r = await this.call('GET', 'api/app/cmds');
     if (!r.ok || !r.json || !Array.isArray(r.json.cmds)) { if (!r.ok) this.st.err = r.status === 404 ? 'key' : 'server'; return []; }
     const tk = todayKey(), now = Date.now();
+    this.expecting = false;
     this.st.applied = Game.deskPruneApplied(this.st.applied, now);
     const plan = Game.deskPlanCommands(r.json.cmds, tk, this.st.applied);
     const notes = [];
     for (const c of plan.apply) {
       let res;
       try { res = applyDeskCommand(c, tk); } catch (e) { console.warn('desk: a command failed; it will be retried'); continue; }
+      if (res && res.result === 'wait') { this.expecting = true; continue; }
       this.st.applied[c.id] = now;
       this.st.acks.push(c.id);
       if (res && res.note) notes.push(res.note);
@@ -3674,11 +4202,18 @@ function applyDeskCommand(cmd, tk) {
   if (cmd.op === 'check') {
     if (S.completions.some(x => x.id === cmd.id)) return { result: 'already' }; // another device applied it; sync brought it here
     if (Game.isDone(it, Game.byId(S.items), IDX, tk)) return { result: 'already' };
-    const n = completeItem(it.id, tk, { idGen: Game.deskIdGen(cmd.id), quiet: true });
+    const tapped = cmd.at && Game.dayKey(cmd.at, S.settings.dayStartHour) === tk && Date.parse(cmd.at) < Date.now() ? new Date(cmd.at) : undefined;
+    const n = completeItem(it.id, tk, { idGen: Game.deskIdGen(cmd.id), quiet: true, at: tapped });
     return { result: n ? 'checked' : 'none', note: n ? `Desk: checked ${it.text}` : null };
   }
-  const plan = Game.planUncomplete(gameState(), it.id, new Date(), { date: tk });
-  if (!plan.removeCompletionIds.length) return { result: 'already' };
+  // Only a check-off made before the desk was tapped goes. If it isn't here yet (a slow sync, a phone that hasn't sent
+  // it), the command isn't acknowledged: it waits at the hub and is tried again on the next pass, for the rest of the day.
+  const plan = Game.planUncomplete(gameState(), it.id, new Date(), { date: tk, before: cmd.at });
+  if (!plan.removeCompletionIds.length) {
+    const since = Game.countOn(IDX, it.id, tk) > 0; // checked off again after the tap: that one stays
+    const mayCome = Sync.active() && (cmd.at || Sync.status !== 'synced');
+    return { result: since || !mayCome ? 'already' : 'wait' };
+  }
   removeCompletions(plan.removeCompletionIds);
   return { result: 'unchecked', note: `Desk: unchecked ${it.text}` };
 }
@@ -3736,9 +4271,37 @@ function syncSettingsHTML() {
 }
 function syncBannerHTML() {
   if (!Sync.cfg || !Sync.st) return '';
+  if (Sync.status === 'choose' && Sync.foreign) return `<div class="duebanner"><span class="ic">🔄</span><span class="t"><b>Backup or account?</b><span style="color:var(--text2)">Other devices changed things since. Syncing waits for you.</span></span><button class="sbtn" data-act="restore-ask">Choose</button></div>`;
   if (Sync.status === 'update') return `<div class="duebanner"><span class="ic">⬆️</span><span class="t"><b>Update to keep syncing</b><span style="color:var(--text2)">Another device has a newer version.</span></span><button class="sbtn" data-act="sync-reload">Reload</button></div>`;
   if (Sync.st.userId && Sync.st.initialized && !Sync.session && Sync.st.lost) return `<div class="duebanner"><span class="ic">🔄</span><span class="t"><b>Sync is paused</b><span style="color:var(--text2)">Your session ended. Changes stay here until you sign in.</span></span><button class="sbtn" data-act="sync-signin">Sign in</button></div>`;
   return '';
+}
+// A backup was restored here, and other devices changed the account since: the backup or the account, never a mix.
+function restoreSheet() {
+  const f = Sync.foreign || [], n = f.length, checks = f.filter(r => r.store === 'completions' && !r.deleted).length;
+  return {
+    kind: 'sync-restore', title: 'Backup or Account?', left: 'Later', right: null, busy: false,
+    render() {
+      return `<div class="note" style="margin:0 0 14px;padding:0 4px">You restored a backup here. Your account has ${fmtNum(n)} change${n === 1 ? '' : 's'} from other devices that this device hadn’t seen${checks ? `, ${fmtNum(checks)} of them check-offs` : ''}. Choose which one stays, on every device. Syncing waits until you do.</div>
+        <button class="btn primary" data-act="sync-restore" data-v="backup">Use the Backup</button>
+        <div class="note" style="margin:6px 0 14px">Those ${fmtNum(n)} change${n === 1 ? '' : 's'} go.</div>
+        <button class="btn" data-act="sync-restore" data-v="account">Use My Account’s Data</button>
+        <div class="note" style="margin:6px 0 0">The restore is undone: this device goes back to what’s in your account.</div>`;
+    }
+  };
+}
+function askRestore(open) { if (!booted || !S.settings.onboarded || !Sync.foreign || (Sheet.top() && !open) || document.visibilityState === 'hidden') return; Sheet.push(restoreSheet()); }
+async function chooseRestore(v, btn) {
+  const sheet = Sheet.top(); if (!sheet || sheet.kind !== 'sync-restore' || sheet.busy) return;
+  sheet.busy = true;
+  document.querySelectorAll('[data-act="sync-restore"]').forEach(b => { b.disabled = true; });
+  if (btn) btn.textContent = 'Working…';
+  try {
+    await Sync.settleRestore(undefined, v);
+    Sheet.pop();
+    toast(v === 'account' ? 'Your account’s data is back.' : 'The backup replaces your account’s data. Syncing…', { ms: 3000 });
+    Sync.status = 'idle'; render(); Sync.run();
+  } catch (x) { sheet.busy = false; Sheet.rerender(); toast('Couldn’t finish: ' + (x.message || x), { ms: 5000 }); }
 }
 function syncSignInSheet() {
   return {
@@ -3805,7 +4368,7 @@ function firstSyncSheet() {
   return joinSheet('sync-first', 'Both Have Data',
     () => `<div class="note" style="margin:0 0 14px;padding:0 4px">Your account already has synced data, and this device has its own (${fmtNum(S.items.length)} item${S.items.length === 1 ? '' : 's'}, ${fmtNum(S.completions.length)} check-in${S.completions.length === 1 ? '' : 's'}). Choose what to keep:</div>`,
     [{ v: 'download', label: 'Use My Account’s Data', cls: 'primary', note: 'Replaces this device’s lists, habits and history with your synced copy. Export a backup first if you might need what’s here.' },
-     { v: 'merge', label: 'Merge This Device In', note: 'Keeps both. Where both have the same item, your account’s version wins (a review you edited more recently here is kept). A habit set up on both may show twice; use Merge into one.' },
+     { v: 'merge', label: 'Merge This Device In', note: 'Keeps both. Where both have the same item, your account’s version wins (a review you edited more recently here, and a starter list you renamed here, are kept). A habit set up on both may show twice; use Merge into one.' },
      { v: 'cancel', label: 'Cancel and Sign Out' }]);
 }
 function switchSheet() {
@@ -3858,7 +4421,7 @@ async function signOutChoice(v) {
   sheet.busy = true;
   await Sync.signOut();
   if (v === 'erase') {
-    await persist(DB.STORES.map(s => ({ store: s, clear: true })), { silent: true });
+    try { await wipeDevice(); } catch (e) { sheet.busy = false; toast('Couldn’t erase: ' + (e.message || e), { ms: 5000, now: true }); return; }
     location.hash = '';
     location.reload();
     return;
@@ -4080,8 +4643,13 @@ document.addEventListener('click', e => {
       break;
     }
     case 'capture': openCaptureMenu(t.dataset.cat || null); break;
-    case 'toggle': toggleItem(id, t, t.dataset.date || null); break;
-    case 'toggle-sheet': toggleItem(id, t); break;
+    case 'toggle': toggleItem(id, t, t.dataset.date || null, t.classList.contains('done') || !!t.querySelector('.check.done')); break;
+    case 'toggle-sheet': toggleItem(id, t, null, !!t.querySelector('.check.done')); break;
+    case 'save-retry': Store.run(() => Store.flush()).then(ok => { if (ok) toast('Saved'); }); break;
+    case 'replaced-open': Sheet.push(replacedSheet()); break;
+    case 'replaced-back': putBack(+t.dataset.i); break;
+    case 'restore-ask': askRestore(true); break;
+    case 'sync-restore': chooseRestore(t.dataset.v, t); break;
     case 'locked': lockedToast(t.dataset.date, todayKey()); break;
     case 'open': Sheet.push(itemSheet(id)); break;
     case 'open-sub': flushSheetInputs(); Sheet.push(itemSheet(id)); break;
@@ -4136,7 +4704,8 @@ document.addEventListener('click', e => {
     case 'value-skill': { const s = Sheet.top(); s.flush(); const d = s.draft; d.skillIds = d.skillIds.includes(t.dataset.v) ? d.skillIds.filter(x => x !== t.dataset.v) : d.skillIds.concat(t.dataset.v); Sheet.rerender(); break; }
     case 'value-delete': { const s = Sheet.top(); if (!confirm(`Delete the value “${s.draft.name}”? Notes you wrote for it stay in past reports' backups only.`)) break; saveSettings({ coreValues: (S.settings.coreValues || []).filter(v => v.id !== s.draft.id) }); Sheet.pop(); break; }
     case 'menu-pick': { const m = Sheet.top(); const entry = m && m.entries && m.entries[+t.dataset.i]; if (!entry) break; if (entry.replace) { entry.run(); } else { Sheet.pop(); entry.run(); } break; } // run stays inside the user gesture (camera, clipboard)
-    case 'sheet-left': case 'sheet-backdrop': Sheet.pop(); break;
+    case 'sheet-left': { const s = Sheet.top(); if (s && s.cancel) s.cancel(); Sheet.pop(); break; }
+    case 'sheet-backdrop': saveTyped(); Sheet.pop(); break;
     case 'sheet-right': { const s = Sheet.top(); if (!s) break; if (s.flush) s.flush(); if (s.done) { const r = s.done(); if (r === false || r === 'replaced') break; } Sheet.pop(); break; }
     // capture
     case 'capture-retry': { const s = Sheet.top(); if (s && s.retry) s.retry(); break; }
@@ -4225,9 +4794,11 @@ window.addEventListener('focusin', () => { setTimeout(() => window.scrollTo(0, 0
 let lastTk = null;
 setInterval(() => { if (!booted) return; const tk = todayKey(); if (tk !== lastTk) { lastTk = tk; softRender(); } }, 60000);
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden') { flushReviewSave(); if (booted) { Sync.flushNow(); Desk.flush(); } }
-  if (document.visibilityState === 'visible' && booted) { softRender(); SkillAI.schedule(1500); Sync.retryMs = 0; Sync.run(); Desk.pass(); }
+  if (document.visibilityState === 'hidden') { flushReviewSave(); saveTyped(); Store.stash(); if (booted) { Sync.flushNow(); Desk.flush(); } }
+  if (document.visibilityState === 'visible' && booted) { if (Store.failed) Store.run(() => Store.flush()); Store.run(() => Store.check()).catch(() => {}); softRender(); SkillAI.schedule(1500); Sync.retryMs = 0; Sync.run(); Desk.pass(); }
 });
+window.addEventListener('pagehide', () => { if (booted) { flushReviewSave(); saveTyped(); Store.stash(); } });
+window.addEventListener('beforeunload', e => { if (Store.failed) { e.preventDefault(); e.returnValue = ''; } });
 window.addEventListener('online', () => { if (booted) { SkillAI.schedule(1000); Sync.retryMs = 0; Sync.run(); if (Desk.st && Desk.st.err) Desk.queue(0); } });
 window.addEventListener('offline', () => { if (booted && Sync.active()) Sync.setStatus('offline'); });
 
@@ -4248,7 +4819,9 @@ if ('serviceWorker' in navigator) {
 async function boot() {
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch (e) { /* ignore */ }
   if (IS_BETA) { const b = document.createElement('div'); b.className = 'beta-badge'; b.textContent = 'BETA'; b.setAttribute('aria-hidden', 'true'); document.body.appendChild(b); }
-  const [categories, items, completions, achievements, settings, secrets, skills, reviews, syncmeta] = await Promise.all(DB.STORES.map(s => DB.getAll(s)));
+  const [categories, items, completions, achievements, settings, secrets, skills, reviews, syncmeta] = await DB.tx(DB.STORES, 'readonly', DB.STORES.map(s => [s]));
+  const rev = secrets.find(s => s.id === 'rev'); Store.rev = Number(rev && rev.n) || 0;
+  Replaced.list = (secrets.find(s => s.id === 'replaced') || {}).list || [];
   const t = nowIso();
   S.settings = settings.find(s => s.id === 'settings') || null;
   const fresh = !S.settings && !categories.length;
@@ -4259,7 +4832,7 @@ async function boot() {
     S.skills = Game.seedSkills(t);
     S.achievements = Game.seedAchievements(t);
     S.items = []; S.completions = []; S.reviews = [];
-    await persist([
+    await DB.write([
       { store: 'settings', put: S.settings },
       ...S.categories.map(c => ({ store: 'categories', put: c })),
       ...S.skills.map(s => ({ store: 'skills', put: s })),
@@ -4274,19 +4847,25 @@ async function boot() {
     if (norm.migratedFrom) {
       // Upgrade in one transaction: v1 → v2 adds skills and credits history; v2 → v3 marks day lists and adds pages/reviews settings.
       migratedFrom = norm.migratedFrom;
-      await persist([
+      await DB.write([
         { store: 'categories', clear: true }, ...S.categories.map(c => ({ store: 'categories', put: c })),
         { store: 'skills', clear: true }, ...S.skills.map(s => ({ store: 'skills', put: s })),
         ...S.items.map(i => ({ store: 'items', put: i })),
         ...S.completions.map(c => ({ store: 'completions', put: c })),
         { store: 'achievements', clear: true }, ...S.achievements.map(a => ({ store: 'achievements', put: a })),
         { store: 'settings', put: S.settings }
-      ], { silent: true }); // every device upgrades its own copy; upgrades aren't edits to sync
-    } else if (!hadFirstLaunch) persist([{ store: 'settings', put: S.settings }], { silent: true });
+      ]); // every device upgrades its own copy; upgrades aren't edits to sync
+    } else if (!hadFirstLaunch) await DB.write([{ store: 'settings', put: S.settings }]);
   }
   const key = secrets.find(s => s.id === 'anthropicKey'); S.apiKey = key ? key.value : null;
+  Store.remember();
   Sync.load(secrets, syncmeta);
   Desk.load(secrets);
+  await Store.unstash();
+  // Check-ins that stuck with a skill their habit no longer has move along.
+  const stray = Game.strayCompletions(gameState());
+  for (const x of stray) x.completion.skillId = x.skillId;
+  if (stray.length) persist(stray.map(x => ({ store: 'completions', put: x.completion, soft: true })));
   recompute();
   lastTk = todayKey();
   lastRoot = Game.startPage(S.settings);

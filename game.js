@@ -153,10 +153,45 @@ var Game = (function () {
     if (!item || item.type !== 'habit' || !item.repeat || !Array.isArray(item.repeat.days)) return false;
     return item.repeat.days.includes(weekdayOf(key));
   }
+  // ---------- schedule history (1.7) ----------
+  // Changing a habit's days or times per day starts today: the days before keep the schedule they had, so a streak
+  // isn't judged by rules that came later. item.sched = [{ until: dayKey, days: [0-6], times }] (oldest first): "up to
+  // and including `until`, this was the schedule". No entry: the current schedule has always held.
+  function normalizeSched(list) {
+    if (!Array.isArray(list)) return null;
+    const by = new Map();
+    for (const e of list) {
+      if (!e || typeof e !== 'object' || !isDayKey(e.until)) continue;
+      const days = normalizeDays(e.days);
+      if (days && !by.has(e.until)) by.set(e.until, { until: e.until, days, times: Math.min(99, targetOf({ timesPerDay: e.times })) });
+    }
+    return by.size ? [...by.values()].sort((a, b) => (a.until < b.until ? -1 : 1)) : null;
+  }
+  // The schedule a habit had on a day → { days, times }.
+  function scheduleOn(item, key) {
+    if (item.sched) for (const e of item.sched) if (key <= e.until) return e;
+    return { days: (item.repeat && item.repeat.days) || [], times: targetOf(item) };
+  }
+  function wasScheduledOn(item, key) {
+    if (!item || item.type !== 'habit' || !item.repeat) return false;
+    return scheduleOn(item, key).days.includes(weekdayOf(key));
+  }
+  // `next` (a habit about to be saved) with prev's schedule noted when its days or times per day changed.
+  function withScheduleHistory(prev, next, todayKey) {
+    if (!prev || prev.type !== 'habit' || next.type !== 'habit' || !prev.repeat || !next.repeat || prev.parentId) return next;
+    const key = x => JSON.stringify([normalizeDays(x.days), x.times]);
+    const was = { days: prev.repeat.days, times: targetOf(prev) }, now = { days: next.repeat.days, times: targetOf(next) };
+    if (key(was) === key(now)) return next;
+    const list = (prev.sched || []).slice(), until = addDays(todayKey, -1);
+    if (!list.length || list[list.length - 1].until < until) list.push({ until, days: normalizeDays(was.days) || ALL_DAYS.slice(), times: was.times });
+    const last = list[list.length - 1];
+    if (last.until === until && key(last) === key(now)) list.pop(); // changed and changed back the same day
+    return Object.assign({}, next, { sched: list.length ? list : null });
+  }
   function prevScheduledDay(item, key) {
     for (let i = 1; i <= 7; i++) {
       const k = addDays(key, -i);
-      if (isScheduledOn(item, k)) return k;
+      if (wasScheduledOn(item, k)) return k;
     }
     return null;
   }
@@ -390,32 +425,37 @@ var Game = (function () {
   function targetOf(item) { return Math.max(1, Math.floor(Number(item.timesPerDay) || 1)); }
   function kindOf(item) { return item.parentId ? 'subtask' : (item.type === 'habit' ? 'habit' : 'task'); }
 
-  // Done state for today. Task-family: any completion. Habit-family: today's count >= target (sub-tasks: 1).
+  // A task that was a habit keeps its check-in history. Unticking it notes how far that history goes (reopenedAt), and
+  // only a check-off after that makes it done again.
+  function doneCompletions(item, index) {
+    const list = completionsFor(index, item.id);
+    return item.reopenedAt ? list.filter(c => String(c.at || '') > item.reopenedAt) : list;
+  }
+  // Done state for a day. Task-family: any completion. Habit-family: that day's count >= the target it had (sub-tasks: 1).
   function doneState(item, itemsById, index, todayKey) {
     const root = rootOf(item, itemsById);
     if (root.type === 'habit') {
-      const target = item.parentId ? 1 : targetOf(root);
+      const target = item.parentId ? 1 : scheduleOn(root, todayKey).times;
       const count = countOn(index, item.id, todayKey);
       return { done: count >= target, count, target };
     }
-    const count = completionsFor(index, item.id).length;
+    const count = doneCompletions(item, index).length;
     return { done: count > 0, count, target: 1 };
   }
   function isDone(item, itemsById, index, todayKey) { return doneState(item, itemsById, index, todayKey).done; }
 
   function streak(item, index, todayKey) {
     if (!item || item.type !== 'habit' || !item.repeat || item.parentId) return { current: 0, best: 0 };
-    const target = targetOf(item);
     const counts = new Map();
     for (const c of completionsFor(index, item.id)) counts.set(c.dayKey, (counts.get(c.dayKey) || 0) + 1);
-    const doneOn = k => (counts.get(k) || 0) >= target;
+    const doneOn = k => (counts.get(k) || 0) >= scheduleOn(item, k).times;
 
     let current = 0;
-    let k = (isScheduledOn(item, todayKey) && doneOn(todayKey)) ? todayKey : prevScheduledDay(item, todayKey);
+    let k = (wasScheduledOn(item, todayKey) && doneOn(todayKey)) ? todayKey : prevScheduledDay(item, todayKey);
     while (k && doneOn(k)) { current++; k = prevScheduledDay(item, k); }
 
     let best = 0, run = 0, prev = null;
-    const keys = [...counts.keys()].filter(key => doneOn(key) && isScheduledOn(item, key)).sort();
+    const keys = [...counts.keys()].filter(key => doneOn(key) && wasScheduledOn(item, key)).sort();
     for (const key of keys) {
       run = (prev !== null && prevScheduledDay(item, key) === prev) ? run + 1 : 1;
       if (run > best) best = run;
@@ -434,16 +474,28 @@ var Game = (function () {
   function habitStreak(item, index, todayKey) {
     const none = { current: 0, best: 0, freezes: 0, frozen: [], toNext: FREEZE_EVERY };
     if (!item || item.type !== 'habit' || !item.repeat || item.parentId || !isDayKey(todayKey)) return none;
-    const target = targetOf(item);
+    const list = completionsFor(index, item.id);
+    // The same history, schedule and day give the same answer: worked out once per change (a page asks several times).
+    const memoKey = todayKey + '|' + item.timesPerDay + '|' + item.repeat.days.join('') + '|' + (item.sched ? JSON.stringify(item.sched) : '');
+    let memo = streakMemo.get(list);
+    if (!memo || memo.n !== list.length) streakMemo.set(list, memo = { n: list.length, by: new Map() });
+    if (!memo.by.has(memoKey)) memo.by.set(memoKey, streakFrom(item, list, todayKey) || none);
+    const r = memo.by.get(memoKey);
+    return Object.assign({}, r, { frozen: r.frozen.slice() });
+  }
+  const streakMemo = new WeakMap(); // an item's list of completions → its streaks
+  function streakFrom(item, list, todayKey) {
     const counts = new Map();
-    for (const c of completionsFor(index, item.id)) counts.set(c.dayKey, (counts.get(c.dayKey) || 0) + 1);
-    const doneOn = k => (counts.get(k) || 0) >= target;
-    const keys = [...counts.keys()].filter(k => isDayKey(k) && k <= todayKey && doneOn(k) && isScheduledOn(item, k)).sort();
-    if (!keys.length) return none;
+    for (const c of list) counts.set(c.dayKey, (counts.get(c.dayKey) || 0) + 1);
+    const doneOn = k => (counts.get(k) || 0) >= scheduleOn(item, k).times;
+    // A day done late that only the current schedule asks for still counts; one that wasn't asked for is never a miss.
+    const due = k => wasScheduledOn(item, k) || (isScheduledOn(item, k) && doneOn(k));
+    const keys = [...counts.keys()].filter(k => isDayKey(k) && k <= todayKey && doneOn(k) && due(k)).sort();
+    if (!keys.length) return null;
     let run = 0, best = 0, tokens = 0, since = 0;
     const frozen = [];
     for (let k = keys[0]; k <= todayKey; k = addDays(k, 1)) {
-      if (!isScheduledOn(item, k)) continue;
+      if (!due(k)) continue;
       if (doneOn(k)) {
         run++; since++;
         if (run > best) best = run;
@@ -457,9 +509,18 @@ var Game = (function () {
     return { current: run, best, freezes: tokens, frozen, toNext: tokens >= FREEZE_MAX ? 0 : FREEZE_EVERY - since };
   }
 
+  // The same box ticked on two devices is one check-off: once-a-day habits, their sub-tasks and tasks get their
+  // completion id from the item (and the day), so both devices write one record. Habits done several times a day keep
+  // an id per check-in. A desk command or a CBE session brings its own id (dropDoubles covers those).
+  function completionId(item, root, dayKeyOf, taken) {
+    if (String(item.id).length > 150) return newId();
+    if (root.type === 'habit' && !item.parentId && scheduleOn(root, dayKeyOf).times > 1) return newId();
+    const id = root.type === 'habit' ? `c-${item.id}-${dayKeyOf}` : `c-${item.id}`;
+    return taken(id) ? newId() : id;
+  }
   function makeCompletion(item, kind, categoryId, skillId, todayKey, nowIso, idGen) {
     return {
-      id: idGen(), itemId: item.id, categoryId, skillId: skillId || null, kind, dayKey: todayKey, at: nowIso,
+      id: idGen(item), itemId: item.id, categoryId, skillId: skillId || null, kind, dayKey: todayKey, at: nowIso,
       tier: clampTier(item.tier), xp: xpForTier(item.tier), text: String(item.text || '')
     };
   }
@@ -484,12 +545,11 @@ var Game = (function () {
   // opts.date: log a habit for an earlier day this week (late check-off); upcoming days are blocked.
   function planComplete(state, itemId, now, opts) {
     now = now === undefined ? new Date() : now;
-    const idGen = (opts && opts.idGen) || newId;
     const todayKey = todayOf(state, now);
     const nowIso = iso(now);
     const skills = state.skills || [];
     const itemsById = byId(state.items);
-    const index = indexCompletions(state.completions);
+    const index = state.index || indexCompletions(state.completions);
     const item = itemsById.get(itemId);
     const result = { completions: [], parentAutoCompleted: false, todayKey, dayKey: todayKey, late: false, blocked: null, inferred: [] };
     if (!item) return result;
@@ -499,11 +559,14 @@ var Game = (function () {
     if (credit.blocked) { result.blocked = credit.blocked; return result; }
     result.late = credit.key < todayKey;
     const dayOf = credit.key;
+    const taken = id => { const own = completionsFor(index, itemId); return own.some(c => c.id === id) || (own.length ? false : state.completions.some(c => c.id === id)); };
+    const idGen = (opts && opts.idGen) || (it => completionId(it, root, dayOf, taken));
     const categoryId = root.categoryId;
     const done = it => doneState(it, itemsById, index, dayOf).done;
     const decided = new Map();
     const skillFor = it => {
       if (it.skillId) return it.skillId;
+      if (it.skillSource === 'user') return null; // you chose None: it stays None
       if (decided.has(it.id)) return decided.get(it.id);
       const g = inferSkill(it.text, skills);
       let sid = g ? g.skillId : null;
@@ -536,13 +599,15 @@ var Game = (function () {
     return result;
   }
 
-  // Plan an undo: tasks lose their completion; habits lose their latest check-in for today (or opts.date this week).
+  // Plan an undo: habits lose their latest check-in for today (or opts.date this week); tasks lose their check-off.
+  // A task that used to be a habit loses its latest one only; `reopenedAt` then says how far the history it keeps goes.
+  // opts.before (ISO time): only a check-in made up to then (a desk uncheck never undoes a later check-off).
   function planUncomplete(state, itemId, now, opts) {
     now = now === undefined ? new Date() : now;
     const todayKey = todayOf(state, now);
     const itemsById = byId(state.items);
     const item = itemsById.get(itemId);
-    const result = { removeCompletionIds: [], todayKey, dayKey: todayKey, blocked: null };
+    const result = { removeCompletionIds: [], reopenedAt: null, todayKey, dayKey: todayKey, blocked: null };
     if (!item) return result;
     const root = rootOf(item, itemsById);
     const mine = state.completions.filter(c => c.itemId === itemId);
@@ -550,16 +615,60 @@ var Game = (function () {
       const credit = creditDay(root, todayKey, opts && opts.date);
       result.dayKey = credit.key;
       if (credit.blocked) { result.blocked = credit.blocked; return result; }
-      const today = mine.filter(c => c.dayKey === credit.key).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+      const before = opts && opts.before;
+      const today = mine.filter(c => c.dayKey === credit.key && !(before && String(c.at || '') > before)).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
       if (today.length) result.removeCompletionIds.push(today[today.length - 1].id);
     } else {
-      result.removeCompletionIds.push(...mine.map(c => c.id));
+      const at = c => String(c.at || '');
+      const live = mine.filter(c => !item.reopenedAt || at(c) > item.reopenedAt).sort((a, b) => (at(a) < at(b) ? -1 : at(a) > at(b) ? 1 : 0));
+      if (live.length) {
+        const own = item.parentId ? [] : live.filter(c => c.kind === 'task'); // two of these are one check-off, saved twice
+        const gone = own.length && own.includes(live[live.length - 1]) ? own : live.slice(-1);
+        result.removeCompletionIds.push(...gone.map(c => c.id));
+        const left = live.filter(c => !gone.includes(c));
+        if (left.length) result.reopenedAt = at(left[left.length - 1]) || iso(now);
+      }
     }
     return result;
   }
   // Completions whose skill must follow the item's current skill (all of the item's history).
   function completionsToReassign(completions, itemId, skillId) {
     return completions.filter(c => c.itemId === itemId && (c.skillId || null) !== (skillId || null));
+  }
+
+  // Check-ins that don't count toward the skill their item has now (they came from a device that didn't know about a
+  // skill change yet). ids: only these items. → [{ completion, skillId }]
+  function strayCompletions(state, ids) {
+    const itemsById = byId(state.items), out = [], known = new Set((state.skills || []).map(s => s.id));
+    for (const c of state.completions) {
+      if (ids && !ids.has(c.itemId)) continue;
+      const it = itemsById.get(c.itemId);
+      if (!it || (it.skillId ? !known.has(it.skillId) : it.skillSource !== 'user')) continue;
+      if ((c.skillId || null) !== (it.skillId || null)) out.push({ completion: c, skillId: it.skillId || null });
+    }
+    return out;
+  }
+  // One thing checked off on two devices before they synced: more check-ins than the day asks for. Keeps the earliest.
+  // keys: 'itemId|dayKey' to look at (what just arrived). → completions to take out
+  function doubleCompletions(state, keys) {
+    const itemsById = byId(state.items), groups = new Map(), out = [];
+    for (const c of state.completions) {
+      const it = itemsById.get(c.itemId);
+      if (!it || !keys.has(c.itemId + '|' + c.dayKey)) continue;
+      const root = rootOf(it, itemsById);
+      // A task's sub-tasks may carry their history from when it was a habit: their fixed ids already prevent doubles.
+      if (root.type !== 'habit' && (it.parentId || c.kind !== 'task')) continue;
+      const k = root.type === 'habit' ? c.itemId + '|' + c.dayKey : c.itemId;
+      if (!groups.has(k)) groups.set(k, { max: root.type === 'habit' && !it.parentId ? scheduleOn(root, c.dayKey).times : 1, list: [] });
+      groups.get(k).list.push(c);
+    }
+    for (const g of groups.values()) {
+      if (g.list.length <= g.max) continue;
+      const at = c => String(c.at || '');
+      g.list.sort((a, b) => (at(a) < at(b) ? -1 : at(a) > at(b) ? 1 : a.id < b.id ? -1 : 1));
+      out.push(...g.list.slice(g.max));
+    }
+    return out;
   }
 
   // ---------- habits in day lists ----------
@@ -620,7 +729,7 @@ var Game = (function () {
     const keep = Object.assign({}, first, {
       repeat: { kind: days.length === 7 || !days.length ? 'daily' : weekly ? 'weekly' : 'custom', days: days.length ? days : ALL_DAYS.slice() },
       timesPerDay: hasKids ? 1 : Math.max(...group.map(targetOf)),
-      skillId: src.skillId || null, skillSource: src.skillSource || null, aiCheckedAt: src.aiCheckedAt || null, notes
+      skillId: src.skillId || null, skillSource: src.skillSource || null, aiCheckedAt: src.aiCheckedAt || null, notes, sched: null
     });
     const completions = state.completions
       .filter(c => removeIds.has(c.itemId) || (c.itemId === keep.id && (c.skillId || null) !== keep.skillId))
@@ -841,13 +950,14 @@ var Game = (function () {
     while (v <= current) v *= 2;
     return v;
   }
+  // state.index: the app's own index of these completions, so it isn't built again for every question.
   function achievementContext(state, now) {
     const todayKey = todayOf(state, now);
     return {
       state, todayKey,
       skills: state.skills || [],
       itemsById: byId(state.items),
-      index: indexCompletions(state.completions),
+      index: state.index || indexCompletions(state.completions),
       totals: xpTotals(state.completions)
     };
   }
@@ -1319,6 +1429,8 @@ var Game = (function () {
       due: type === 'task' && isDayKey(raw.due) ? raw.due : null,
       repeat: type === 'habit' ? normalizeRepeat(raw.repeat || { kind: 'daily' }, todayKey) : null,
       timesPerDay: type === 'habit' ? Math.min(99, targetOf(raw)) : 1,
+      sched: type === 'habit' && !raw.parentId ? normalizeSched(raw.sched) : null,
+      reopenedAt: type === 'task' && typeof raw.reopenedAt === 'string' && raw.reopenedAt ? raw.reopenedAt : null,
       remindAt: type === 'habit' && !raw.parentId && isTimeOfDay(raw.remindAt) ? raw.remindAt : null,
       sortOrder: Number(raw.sortOrder) || 0,
       createdAt: raw.createdAt || null
@@ -1457,15 +1569,45 @@ var Game = (function () {
     return {
       app: APP_ID, schemaVersion: SCHEMA_VERSION, appVersion: appVersion || null, exportedAt: nowIso,
       settings, categories: state.categories, skills: state.skills || [], items: state.items,
-      completions: state.completions, achievements: state.achievements, reviews: state.reviews || []
+      completions: state.completions, achievements: state.achievements, reviews: state.reviews || [],
+      counts: backupCounts(state)
     };
+  }
+  const BACKUP_PARTS = Object.freeze({ categories: ['list', 'lists'], skills: ['skill', 'skills'], items: ['item', 'items'], completions: ['check-off', 'check-offs'], achievements: ['achievement', 'achievements'], reviews: ['review', 'reviews'] });
+  function backupCounts(state) { return Object.fromEntries(Object.keys(BACKUP_PARTS).map(k => [k, (state[k] || []).length])); }
+  // The whole file is read before anything is replaced: a missing part or a damaged record refuses it. → error text | null
+  function backupFault(obj, v) {
+    const parts = Object.keys(BACKUP_PARTS).filter(k => !(k === 'skills' && v < 2) && !(k === 'reviews' && v < 3));
+    const missing = parts.filter(k => !Array.isArray(obj[k])).map(k => BACKUP_PARTS[k][1]);
+    if (!obj.settings || typeof obj.settings !== 'object' || Array.isArray(obj.settings)) missing.push('settings');
+    if (missing.length) return `This backup is incomplete: its ${missing.join(', ')} ${missing.length === 1 && missing[0] !== 'settings' ? 'part is' : 'are'} missing. Nothing was changed.`;
+    for (const k of parts) {
+      const bad = obj[k].filter(r => !r || typeof r !== 'object' || Array.isArray(r) || r.id === undefined || r.id === null || r.id === '' ||
+        (k === 'completions' && (!r.itemId || !isDayKey(r.dayKey))) || (k === 'items' && typeof r.text !== 'string')).length;
+      if (bad) return `This backup is damaged: ${bad} of its ${obj[k].length} ${BACKUP_PARTS[k][1]} can’t be read. Nothing was changed.`;
+      const n = obj.counts && typeof obj.counts === 'object' ? obj.counts[k] : undefined;
+      if (n !== undefined && Number(n) !== obj[k].length) return `This backup is incomplete: it should hold ${n} ${BACKUP_PARTS[k][1]} and has ${obj[k].length}. Nothing was changed.`;
+    }
+    return null;
+  }
+  // What a restore takes away: records here that the backup doesn't have. → { completions: n, items: n, …, text }
+  function restoreLosses(current, next) {
+    const out = {}, bits = [];
+    for (const k of Object.keys(BACKUP_PARTS)) {
+      const have = new Set((next[k] || []).map(r => r.id));
+      out[k] = (current[k] || []).filter(r => !have.has(r.id)).length;
+      if (out[k]) bits.push(`${out[k].toLocaleString('en-US')} ${BACKUP_PARTS[k][out[k] === 1 ? 0 : 1]}`);
+    }
+    out.text = bits.join(', ');
+    return out;
   }
   function validateBackup(obj, todayKey, nowIso) {
     if (!obj || typeof obj !== 'object') return { ok: false, error: 'Not a JSON object.' };
     if (obj.app !== APP_ID) return { ok: false, error: 'Not a Habit Tracker backup.' };
     const v = Number(obj.schemaVersion) || 1;
     if (v > SCHEMA_VERSION) return { ok: false, error: `Backup schema v${v} is newer than this app (v${SCHEMA_VERSION}). Update the app first.` };
-    if (!Array.isArray(obj.categories) || !Array.isArray(obj.items)) return { ok: false, error: 'Backup is missing lists or items.' };
+    const fault = backupFault(obj, v);
+    if (fault) return { ok: false, error: fault };
     const data = normalizeState(obj, todayKey, nowIso);
     return { ok: true, data, fromVersion: v };
   }
@@ -1521,6 +1663,197 @@ var Game = (function () {
   // Edit time for a record: now, but always after the version this device last saw (so a local edit beats it
   // even if this clock runs behind).
   function syncStamp(prevU, nowMs) { return Math.max(Math.floor(Number(nowMs) || 0), (Number(prevU) || 0) + 1); }
+  // ---------- field by field (1.7) ----------
+  // Two devices (or two tabs) that change different fields of one record both keep their change; for the same field the
+  // newer edit wins. Each record's syncmeta row says when each field was last changed:
+  //   u, v, d, x, p   as before: edit time, device, waiting to upload, deleted, set aside
+  //   g: [u, v]       the stamp of every field not named in f (the record's creation, or the last whole copy received)
+  //   f: { field: [u, v, seen, pending, was] }   seen = the stamp of the value this edit replaced; pending = not in the
+  //                   cloud yet; was = the cloud's value it replaced (this device only)
+  //   su, sv          the cloud's version this device has last seen
+  //   s               u at the time g and f were written. An older app version changes u alone, which voids them.
+  // The cloud row carries { s, g, f } inside its data as `_f`; versions before 1.7 drop it, and a row without it counts
+  // as one whole edit, exactly as before 1.7.
+  const short = v => String(v || '').slice(0, 8);
+  const later = (a, b) => (a[0] !== b[0] ? a[0] > b[0] : String(a[1]) > String(b[1]));
+  const same = (a, b) => (a === undefined ? 'u' : JSON.stringify(a)) === (b === undefined ? 'u' : JSON.stringify(b));
+  // A record as a flat list of fields. What only makes sense together is one field (a skill and who picked it); answers,
+  // page switches and core values are a field each.
+  function toFields(store, rec) {
+    const out = {};
+    if (!rec) return out;
+    const spread = (pre, o) => { for (const k of Object.keys(o || {})) if (o[k] !== undefined) out[pre + k] = o[k]; };
+    for (const k of Object.keys(rec)) {
+      const v = rec[k];
+      if (k === 'id' || k === '_f' || v === undefined) continue;
+      if (store === 'items' && (k === 'skillId' || k === 'skillSource')) out.skill = [rec.skillId || null, rec.skillSource || null];
+      else if (store === 'reviews' && k === 'answers' && v) { const { values, ...rest } = v; spread('answers.', rest); if (values) spread('answers.values.', values); }
+      else if (store === 'settings' && (k === 'pages' || k === 'reviewDismissed') && v) spread(k + '.', v);
+      else if (store === 'settings' && k === 'coreValues' && Array.isArray(v)) { out['coreValues@'] = v.map(x => x.id); for (const x of v) out['coreValues.' + x.id] = x; }
+      else out[k] = v;
+    }
+    return out;
+  }
+  function fromFields(store, id, f) {
+    const rec = { id }, values = new Map();
+    if (store === 'reviews') { rec.answers = {}; if (Object.keys(f).some(k => k.startsWith('answers.values.'))) rec.answers.values = {}; }
+    for (const k of Object.keys(f)) {
+      const v = f[k];
+      if (v === undefined) continue;
+      if (store === 'items' && k === 'skill') { rec.skillId = v[0]; rec.skillSource = v[1]; }
+      else if (store === 'reviews' && k.startsWith('answers.values.')) rec.answers.values[k.slice(15)] = v;
+      else if (store === 'reviews' && k.startsWith('answers.')) rec.answers[k.slice(8)] = v;
+      else if (store === 'settings' && k.startsWith('pages.')) (rec.pages = rec.pages || {})[k.slice(6)] = v;
+      else if (store === 'settings' && k.startsWith('reviewDismissed.')) (rec.reviewDismissed = rec.reviewDismissed || {})[k.slice(16)] = v;
+      else if (store === 'settings' && k.startsWith('coreValues.')) values.set(k.slice(11), v);
+      else if (k !== 'coreValues@') rec[k] = v;
+    }
+    if (store === 'settings' && !rec.reviewDismissed) rec.reviewDismissed = {};
+    if (store === 'settings' && (f['coreValues@'] || values.size)) {
+      const order = (f['coreValues@'] || []).filter(x => values.has(x));
+      rec.coreValues = order.concat([...values.keys()].filter(x => !order.includes(x))).map(x => values.get(x));
+    }
+    return rec;
+  }
+  // Fields that differ between two copies of a record.
+  function changedFields(store, from, to) {
+    const a = toFields(store, from), b = toFields(store, to);
+    return [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(k => !same(a[k], b[k]));
+  }
+  // `to` with only the named fields taken from `src`.
+  function withFields(store, to, src, keys) {
+    const t = toFields(store, to), f = toFields(store, src);
+    for (const k of keys) { if (f[k] === undefined) delete t[k]; else t[k] = k === 'sched' ? joinSched(t[k], f[k]) : f[k]; }
+    return fromFields(store, to.id, t);
+  }
+  const joinSched = (a, b) => (a && b ? normalizeSched(b.concat(a)) : b);
+  // The fields worth telling you about when an older value loses (not bookkeeping, not what the app works out itself).
+  const TOLD = {
+    items: { text: 'Title', notes: 'Notes', type: 'Task or habit', categoryId: 'List', tier: 'Difficulty', due: 'Due date', repeat: 'Repeat', timesPerDay: 'Times per day', remindAt: 'Reminder', skill: 'Skill' },
+    categories: { name: 'Name', color: 'Color', icon: 'Icon', days: 'Days', showOnPlanner: 'Show on Planner' },
+    skills: { name: 'Name', color: 'Color', icon: 'Icon', hint: 'What counts' },
+    achievements: { name: 'Name', icon: 'Icon', kind: 'Kind', metric: 'Count', scope: 'Scope', threshold: 'Goal', autoTier: 'Auto next tier' },
+    reviews: { 'answers.wentWell': 'What went well', 'answers.notWell': 'What didn’t go so well', 'answers.workingToward': 'Working toward', 'answers.living': 'Living with integrity', 'answers.higher': 'A higher standard', completedAt: 'Marked complete' },
+    settings: { dayStartHour: 'Day starts at', defaultCategoryId: 'Default list', model: 'Model', aiSkillCheck: 'Claude checks skills', weeklyGoal: 'Weekly goal', nudgeAt: 'Evening nudge' }
+  };
+  function fieldLabel(store, k) {
+    if (TOLD[store] && TOLD[store][k]) return TOLD[store][k];
+    if (store === 'reviews' && k.startsWith('answers.values.')) return 'A core value’s notes';
+    if (store === 'settings' && k.startsWith('coreValues.')) return 'Core value';
+    if (store === 'settings' && k.startsWith('pages.')) return 'Pages';
+    return null;
+  }
+  function metaView(m) {
+    if (!m) return null;
+    const ok = m.g && m.s === m.u;
+    return { g: ok ? m.g : [Number(m.u) || 0, short(m.v)], f: ok ? (m.f || {}) : {}, su: ok && m.su !== undefined ? m.su : (m.d ? null : Number(m.u) || 0), sv: ok && m.sv !== undefined ? m.sv : short(m.v) };
+  }
+  const stampOf = (view, k) => (view.f[k] ? [view.f[k][0], view.f[k][1]] : view.g);
+  // The syncmeta row after an edit on this device. how: { created } | { deleted } | { keys, was: the fields before }
+  function stampEdit(m, id, how, device, nowMs) {
+    const view = metaView(m), u = syncStamp(m && m.u, nowMs), v = short(device);
+    const out = { id, u, d: 1, x: how.deleted ? 1 : 0, v: device, p: 0, s: u, g: [u, v], f: {} };
+    if (view && view.su !== null) { out.su = view.su; out.sv = view.sv; }
+    if (how.created && how.blank) {
+      // A record both devices make on their own with the same id (a year's review): only what you filled in is your edit.
+      out.g = [0, ''];
+      for (const k of how.blank.keys) out.f[k] = [u, v, 0, 1, how.blank.was[k]];
+    }
+    if (view && !how.created && !how.deleted && !m.x) {
+      out.g = view.g; out.f = Object.assign({}, view.f);
+      for (const k of how.keys) {
+        const prev = view.f[k], pend = prev && prev[3];
+        out.f[k] = [u, v, pend ? prev[2] : stampOf(view, k)[0], 1, pend ? prev[4] : how.was[k]];
+      }
+    }
+    return out;
+  }
+  // For stampEdit's `blank`: what was filled in on a new review, compared with an empty one.
+  function filledIn(store, rec) {
+    if (store !== 'reviews') return null;
+    const empty = normalizeReview({ kind: rec.kind, year: rec.year }), was = toFields(store, empty);
+    return { keys: changedFields(store, empty, rec), was };
+  }
+  // The row to upload for a record waiting to sync.
+  function rowFor(store, id, rec, m, device) {
+    let data = null;
+    if (!m.x && rec) {
+      data = cleanForSync(store === 'settings' ? syncedSettings(rec) : rec);
+      const view = metaView(m), f = {};
+      for (const k of Object.keys(view.f)) f[k] = view.f[k].slice(0, 3);
+      if (Object.keys(f).length || view.g[0] !== m.u) data._f = { s: m.u, g: view.g, f };
+    }
+    return { store, id, data, deleted: !data, updated_at: m.u, device: m.v || device, schema_version: SCHEMA_VERSION };
+  }
+  // The syncmeta row once the cloud has version u of it (the record may have been edited again since: then it stays queued).
+  function uploaded(m, u) {
+    const view = metaView(m), out = Object.assign({}, m, { g: view.g, f: {}, s: m.u, su: u, sv: short(m.v), p: 0, d: m.u === u ? 0 : 1 });
+    for (const k of Object.keys(view.f)) out.f[k] = view.f[k][0] <= u ? view.f[k].slice(0, 3) : view.f[k];
+    return out;
+  }
+  // The cloud's copy of a record meets this device's. local: the record here (null: none), m: its syncmeta row.
+  // → null (nothing new) | { rec: record or null, meta, lost: [{ field, value, side }] }  (meta.d 1: this device's copy
+  // goes back up). lost: values nobody who replaced them had seen; field null: a whole record.
+  function mergeRow(store, local, m, row, device, nowMs, todayKey) {
+    const id = String(row.id), inc = [Number(row.updated_at) || 0, short(row.device)];
+    const key = syncKey(store, id), view = metaView(m), told = store !== 'completions';
+    if (view && ((view.su === inc[0] && view.sv === inc[1]) || (Number(m.u) === inc[0] && short(m.v) === inc[1]))) return null;
+    const mark = (over) => Object.assign({ id: key, u: inc[0], d: 0, x: 0, v: String(row.device || ''), p: 0, s: inc[0], g: inc, f: {}, su: inc[0], sv: inc[1] }, over);
+    const mine = over => { const u = Math.max(syncStamp(m ? m.u : 0, 0), inc[0] + 1); return mark(Object.assign({ u, s: u, d: 1, v: device }, over)); };
+    const newer = m && later([Number(m.u) || 0, short(m.v)], inc);
+    const pending = m && m.d && !m.x;
+    if (row.deleted || !row.data) {
+      if (!local) return { rec: null, meta: mark({ x: 1, u: Math.max(inc[0], m ? Number(m.u) || 0 : 0), s: Math.max(inc[0], m ? Number(m.u) || 0 : 0) }), lost: [] };
+      // A check-off survives a delete only if it was made after it. Anything else: the later of the two wins.
+      if (view && (store === 'completions' ? later(view.g, inc) : newer)) return { rec: local, meta: mine({ u: Math.max(Number(m.u) || 0, inc[0] + 1), s: Math.max(Number(m.u) || 0, inc[0] + 1), g: view.g, f: view.f }), lost: [] };
+      return { rec: null, meta: mark({ x: 1 }), lost: told && pending ? [{ field: null, value: local, side: 'here' }] : [] };
+    }
+    const rec = store === 'settings' ? normalizeSyncedSettings(row.data) : normalizeRecord(store, row.data, id, todayKey);
+    if (!rec) return null;
+    const sent = row.data._f && row.data._f.s === inc[0] && Array.isArray(row.data._f.g) ? row.data._f : null;
+    const theirs = { g: sent ? sent.g : inc, f: (sent && sent.f) || {} };
+    const taken = { rec, meta: mark({ g: theirs.g, f: theirs.f }), lost: [] };
+    if (!local) {
+      if (m && m.x) {
+        const revived = store === 'completions' ? later(theirs.g, [Number(m.u) || 0, short(m.v)]) : !newer;
+        if (!revived) return { rec: null, meta: mine({ x: 1 }), lost: told ? [{ field: null, value: rec, side: 'other' }] : [] };
+      }
+      return taken;
+    }
+    if (!view) return taken; // this device never synced it: the account's copy
+    const L = toFields(store, store === 'settings' ? syncedSettings(local) : local), R = toFields(store, rec);
+    const out = {}, f = {}, lost = [];
+    let back = false;
+    for (const k of new Set([...Object.keys(L), ...Object.keys(R), ...Object.keys(view.f), ...Object.keys(theirs.f)])) {
+      const ls = stampOf(view, k), rs = stampOf(theirs, k), le = view.f[k], re = theirs.f[k];
+      if (same(L[k], R[k])) {
+        out[k] = R[k];
+        const st = later(ls, rs) ? ls : rs;
+        if (re || st[0] !== theirs.g[0] || st[1] !== theirs.g[1]) f[k] = [st[0], st[1], Math.max(le ? le[2] : 0, re ? re[2] : 0)];
+        continue;
+      }
+      if (k === 'sched' && L[k] && R[k]) { out[k] = joinSched(L[k], R[k]); if (!same(out[k], R[k])) back = true; f[k] = [Math.max(ls[0], rs[0]), later(ls, rs) ? ls[1] : rs[1], 0]; continue; }
+      if (k === 'unlockedAt' && L[k] && R[k]) { out[k] = L[k] < R[k] ? L[k] : R[k]; if (out[k] !== R[k]) back = true; f[k] = [Math.max(ls[0], rs[0]), later(ls, rs) ? ls[1] : rs[1], 0]; continue; }
+      const waiting = !!(le && le[3]);
+      const untouched = !sent && waiting && same(R[k], le[4]); // an older app version sent the whole record; this field is just as it was
+      const here = untouched || later(ls, rs);
+      out[k] = here ? L[k] : R[k];
+      if (here) {
+        back = true;
+        f[k] = untouched ? null : [ls[0], ls[1], waiting ? rs[0] : (le ? le[2] : 0), waiting ? 1 : 0, waiting ? R[k] : undefined];
+        if (told && waiting && !untouched && (sent ? re && re[0] > le[2] : !same(R[k], le[4]))) lost.push({ field: k, value: R[k], side: 'other' });
+      } else {
+        if (re) f[k] = re.slice(0, 3);
+        if (told && waiting && ls[0] > (re ? re[2] : 0)) lost.push({ field: k, value: L[k], side: 'here' });
+      }
+    }
+    const said = lost.filter(x => fieldLabel(store, x.field));
+    if (!back) return { rec, meta: mark({ g: theirs.g, f }), lost: said };
+    const meta = mine({ g: theirs.g, f });
+    for (const k of Object.keys(f)) if (f[k] === null) f[k] = [meta.u, short(device), inc[0], 1, R[k]];
+    const merged = fromFields(store, id, out);
+    return { rec: store === 'settings' ? normalizeSyncedSettings(merged) : normalizeRecord(store, merged, id, todayKey), meta, lost: said };
+  }
   // Does version a ({u, v}) beat version b? u = edit time (ms), v = device id.
   function syncNewer(a, b) {
     if (!a) return false;
@@ -1556,7 +1889,18 @@ var Game = (function () {
     if (!key) return { error: 'config.js is missing the publishable key (sb_publishable_…).' };
     return { url, key };
   }
-  // Anything you made yourself (beyond the starter list, skills and achievements)?
+  // A starter list, skill or achievement you changed (a new name, color, hint, goal…).
+  const SEED_LOOK = { categories: ['name', 'color', 'icon', 'days', 'showOnPlanner'], skills: ['name', 'color', 'icon', 'hint'], achievements: ['name', 'icon', 'kind', 'metric', 'scope', 'threshold', 'autoTier'] };
+  function starterEdits(store, rec) {
+    const seed = store === 'achievements'
+      ? (rec.seedKey && (rec.tier || 1) === 1 ? seedAchievements(null, () => 'x').find(a => a.seedKey === rec.seedKey) : null)
+      : (store === 'categories' ? seedLists() : store === 'skills' ? seedSkills() : []).find(x => x.id === rec.id);
+    if (!seed) return null;
+    const fresh = store === 'achievements' ? normalizeAchievement(seed) : seed;
+    const keys = SEED_LOOK[store].filter(k => JSON.stringify(rec[k]) !== JSON.stringify(fresh[k]) && !(k === 'hint' && rec[k] === OLD_CLARITY_HINT));
+    return keys.length ? keys : null;
+  }
+  // Anything you made or changed yourself (beyond the untouched starter list, skills and achievements)?
   function hasUserData(state) {
     const s = state || {};
     const seedLists = new Set(SEED_LISTS.map(c => c.id)), seedSkills = new Set(SEED_SKILLS.map(x => x.id));
@@ -1564,7 +1908,8 @@ var Game = (function () {
     return (s.items || []).length > 0 || (s.completions || []).length > 0 || (s.reviews || []).length > 0
       || (s.categories || []).some(c => !seedLists.has(c.id)) || (s.skills || []).some(x => !seedSkills.has(x.id))
       || (s.achievements || []).some(a => !a.seedKey && !seedSeries.has(a.seriesId))
-      || ((s.settings && s.settings.coreValues) || []).length > 0;
+      || ((s.settings && s.settings.coreValues) || []).length > 0
+      || ['categories', 'skills', 'achievements'].some(k => (s[k] || []).some(r => starterEdits(k, r)));
   }
   // First sign-in on a device: empty account → upload this device; empty device → download the account;
   // both have data → ask.
@@ -1572,8 +1917,11 @@ var Game = (function () {
   // "Merge" on first sign-in: the account's copy wins for anything both have; this device's other records are added.
   // Starter achievements the account already has (same seedKey, different id) are dropped instead of doubled.
   // A review written more recently on this device than the account's copy (by updatedAt) is kept and uploaded.
-  function mergePlan(state, cloudKeys, cloudSeedKeys, cloudReviewTimes) {
-    const upload = [], drop = [], keepLocal = [];
+  // opts.cloud (Map of 'store:id' → the account's record): a starter list or skill you changed here and never changed in
+  // the account keeps your version. Changed in both: the account's stays, and a list is also added as a list of its own.
+  function mergePlan(state, cloudKeys, cloudSeedKeys, cloudReviewTimes, opts) {
+    const upload = [], drop = [], keepLocal = [], copyLists = [], replaced = [];
+    const cloud = (opts && opts.cloud) || new Map();
     const ach = (state && state.achievements) || [];
     const droppedSeries = new Set(ach.filter(a => a.seedKey && cloudSeedKeys.has(a.seedKey) && !cloudKeys.has(syncKey('achievements', a.id))).map(a => a.seriesId));
     for (const store of SYNC_STORES) {
@@ -1582,13 +1930,18 @@ var Game = (function () {
         const k = syncKey(store, r.id);
         if (cloudKeys.has(k)) {
           if (store === 'reviews' && cloudReviewTimes && cloudReviewTimes.has(r.id) && String(r.updatedAt || '') > String(cloudReviewTimes.get(r.id) || '')) keepLocal.push(k);
+          if ((store === 'categories' || store === 'skills') && cloud.has(k) && starterEdits(store, r) && changedFields(store, r, cloud.get(k)).some(f => SEED_LOOK[store].includes(f))) {
+            if (!starterEdits(store, cloud.get(k))) keepLocal.push(k);
+            else if (store === 'categories') copyLists.push(r.id);
+            else replaced.push(k);
+          }
           continue;
         }
-        if (store === 'achievements' && droppedSeries.has(r.seriesId)) { drop.push({ store, id: r.id }); continue; }
+        if (store === 'achievements' && droppedSeries.has(r.seriesId)) { drop.push({ store, id: r.id }); if (starterEdits(store, r)) replaced.push(k); continue; }
         upload.push(k);
       }
     }
-    return { upload, drop, keepLocal };
+    return { upload, drop, keepLocal, copyLists, replaced };
   }
   // Core values after a merge: the account's list, plus this device's values it doesn't have (by id or name).
   function mergeCoreValues(cloudValues, localValues) {
@@ -1681,7 +2034,7 @@ var Game = (function () {
   function deskSignature(summary) { const s = Object.assign({}, summary); delete s.at; delete s.acks; return JSON.stringify(s); }
   // Deterministic completion ids: the first is the base (command id or cbe-<sessionId>), sub-tasks get -1, -2…
   function deskIdGen(base) { let n = 0; return () => (n++ === 0 ? base : base + '-' + (n - 1)); }
-  // Which hub commands to apply now. → [{ id, item, op }] plus skipped reasons (for tests and diagnostics).
+  // Which hub commands to apply now. → [{ id, item, op, at }] plus skipped reasons (for tests and diagnostics).
   function deskPlanCommands(cmds, todayKey, applied) {
     const out = [], skipped = [];
     const seen = new Set();
@@ -1695,7 +2048,8 @@ var Game = (function () {
       if ((applied && Object.prototype.hasOwnProperty.call(applied, id)) || seen.has(id)) { skipped.push({ id, why: 'applied' }); continue; }
       if (typeof c.item !== 'string' || !c.item || c.item.length > 200) { skipped.push({ id, why: 'item' }); continue; }
       seen.add(id);
-      out.push({ id, item: c.item, op: c.op });
+      const at = Number(c.at); // seconds since 1970, when the desk was tapped
+      out.push(Object.assign({ id, item: c.item, op: c.op }, at > 1e9 ? { at: new Date(at * 1000 + 999).toISOString() } : null));
     }
     return { apply: out, skipped };
   }
@@ -1794,7 +2148,7 @@ var Game = (function () {
   // → { done, total, open: [item] } with open habits first (in habit order), then tasks (due first, then list order).
   function todayProgress(state, todayKey) {
     const items = state.items || [], cats = byId(state.categories || []);
-    const ib = byId(items), index = indexCompletions(state.completions || []);
+    const ib = byId(items), index = state.index || indexCompletions(state.completions || []);
     let done = 0, total = 0;
     const openHabits = [], openTasks = [];
     for (const it of items) {
@@ -1805,7 +2159,7 @@ var Game = (function () {
         if (doneState(it, ib, index, todayKey).done) done++; else openHabits.push(it);
         continue;
       }
-      const cs = completionsFor(index, it.id);
+      const cs = doneCompletions(it, index);
       if (cs.length) { if (cs.some(c => c.dayKey === todayKey)) { total++; done++; } continue; }
       const inToday = it.due ? it.due <= todayKey : listCoversDay(cats.get(it.categoryId), todayKey);
       if (inToday) { total++; openTasks.push(it); }
@@ -1822,7 +2176,7 @@ var Game = (function () {
   function weekRecap(state, weekStart, dayStartHour) {
     const days = WEEK_ORDER.map((_, i) => addDays(weekStart, i));
     const end = days[6];
-    const index = indexCompletions(state.completions || []);
+    const index = state.index || indexCompletions(state.completions || []);
     const ib = byId(state.items || []);
     const habits = (state.items || []).filter(i => i.type === 'habit' && !i.parentId && i.repeat);
     const made = h => (h.createdAt && Number.isFinite(Date.parse(h.createdAt))) ? dayKey(h.createdAt, dayStartHour) : null;
@@ -1832,7 +2186,7 @@ var Game = (function () {
       let due = 0, done = 0;
       for (const h of habits) {
         const m = made(h);
-        if ((m && d < m) || !isScheduledOn(h, d)) continue;
+        if ((m && d < m) || !wasScheduledOn(h, d)) continue;
         due++;
         const ok = doneState(h, ib, index, d).done;
         if (ok) done++;
@@ -1855,7 +2209,7 @@ var Game = (function () {
 
   return {
     // release (1.5.0): index.html checks it against APP_VERSION, so a stale cached game.js is caught at launch
-    RELEASE: '1.6.0',
+    RELEASE: '1.7.0',
     // config
     XP_BY_TIER, DEFAULT_TIER, LEVEL_BASE, LEVEL_EXP, TIER_LADDER, DAY_START_HOUR, TIER_RUBRIC, SCHEMA_VERSION, APP_ID,
     DEFAULT_MODEL, MODEL_PRESETS, WEEKDAYS, DAY_NAMES, ALL_DAYS, WEEK_START, WEEK_ORDER, PAGES, OPTIONAL_PAGES, MONTHS, MONTHS_FULL,
@@ -1877,6 +2231,8 @@ var Game = (function () {
     // skills
     inferSkill, resolveSkill, matchByName, normWords, keywordForms,
     // completions
+    normalizeSched, scheduleOn, wasScheduledOn, withScheduleHistory, doneCompletions, strayCompletions, doubleCompletions, restoreLosses, starterEdits,
+    toFields, fromFields, changedFields, withFields, fieldLabel, filledIn, stampEdit, rowFor, uploaded, mergeRow, metaView,
     indexCompletions, completionsFor, countOn, byId, rootOf, targetOf, kindOf, doneState, isDone, streak, habitStreak, FREEZE_EVERY, FREEZE_MAX,
     planComplete, planUncomplete, completionsToReassign,
     // reviews

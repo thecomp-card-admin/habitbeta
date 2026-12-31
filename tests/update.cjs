@@ -1,0 +1,64 @@
+// The update from an older version and back again, plus old histories under the new rules. Made-up data only.
+//   KIT=… CHROME=… node tests/update.cjs <folder of the older version> [folder of the new version]
+const http = require('http'), fs = require('fs'), path = require('path'), vm = require('vm'), KIT = process.env.KIT;
+const { chromium } = require(KIT + '/node_modules/playwright-core'), SB = require('./supa_standin.js');
+const OLD = path.resolve(process.argv[2]), NEW = path.resolve(process.argv[3] || path.join(__dirname, '..'));
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.webmanifest': 'application/manifest+json', '.png': 'image/png' }, sleep = ms => new Promise(r => setTimeout(r, ms));
+let bad = 0; const check = (what, ok, info) => { if (!ok) bad++; console.log(`${ok ? 'pass' : 'FAIL'} ${what}${ok && !process.env.V ? '' : '  [' + String(info).slice(0, 600) + ']'}`); };
+const load = dir => { const c = { console, crypto: require('crypto').webcrypto }; c.globalThis = c; vm.createContext(c); vm.runInContext(fs.readFileSync(path.join(dir, 'game.js'), 'utf8') + ';this.G=Game', c); return c.G; };
+
+// A history as the older version saves it: habits of every kind, tasks with sub-tasks, skills moved along, achievements.
+function history(G, seed) {
+  const R = () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; }, now = new Date(2026, 11, 30, 15), tk = G.dayKey(now, 4); let n = 0; const id = () => `id${seed}-${n++}`;
+  const st = { settings: G.defaultSettings(now.toISOString()), categories: G.seedLists(), skills: G.seedSkills(), items: [], completions: [], achievements: G.seedAchievements(now.toISOString(), id), reviews: [] };
+  const sk = st.skills.map(s => s.id);
+  for (let i = 0; i < 8; i++) { const kind = ['daily', 'weekly', 'custom'][Math.floor(R() * 3)], s = R() < .15 ? null : sk[Math.floor(R() * sk.length)]; st.items.push(G.normalizeItem({ id: 'h' + i, text: 'Habit ' + i, type: 'habit', repeat: { kind, days: kind === 'custom' ? [1, 3, 5] : [Math.floor(R() * 7)] }, timesPerDay: R() < .2 ? 3 : 1, tier: 1 + Math.floor(R() * 5), skillId: s, skillSource: s ? 'auto' : null, sortOrder: i, createdAt: '2026-06-01T10:00:00.000Z' }, tk)); }
+  for (let i = 0; i < 12; i++) { st.items.push(G.normalizeItem({ id: 't' + i, text: 'Task ' + i, type: 'task', tier: 1 + Math.floor(R() * 5), skillId: sk[i % sk.length], skillSource: 'user', sortOrder: 20 + i }, tk)); if (R() < .4) for (let j = 0; j < 2; j++) st.items.push(G.normalizeItem({ id: `t${i}s${j}`, text: 'Part ' + j, type: 'task', parentId: 't' + i, sortOrder: j }, tk)); }
+  for (let d = 180; d >= 0; d--) { const at = new Date(2026, 11, 30 - d, 12); for (const it of st.items) { if (it.parentId) continue; if (it.type === 'habit' ? (G.isScheduledOn(it, G.dayKey(at, 4)) && R() < .85) : (R() < .006)) for (let k = 0; k < (it.timesPerDay > 1 ? 1 + Math.floor(R() * 3) : 1); k++) { const p = G.planComplete(st, it.id, at); st.completions.push(...p.completions); for (const x of p.inferred) { const y = st.items.find(z => z.id === x.itemId); if (y && !y.skillId) { y.skillId = x.skillId; y.skillSource = 'auto'; } } } } if (d % 20 === 0) { const r = G.checkAchievements(st, at); for (const u of r.unlocked) { const i = st.achievements.findIndex(a => a.id === u.id); if (i >= 0) st.achievements[i] = u; else st.achievements.push(u); } for (const c of r.created) if (!st.achievements.some(a => a.id === c.id)) st.achievements.push(c); } }
+  return { st, now, tk };
+}
+function numbers(G, raw, now, tk) {
+  const s = G.normalizeState(JSON.parse(JSON.stringify(raw)), tk, now.toISOString()), ix = G.indexCompletions(s.completions), ib = G.byId(s.items), t = G.xpTotals(s.completions), r = G.checkAchievements(s, now), strip = (o, k) => { const x = Object.assign({}, o); for (const y of k) delete x[y]; return x; };
+  return { records: [s.items.length, s.completions.length, s.categories.length, s.skills.length, s.achievements.length], xp: t.overall, bySkill: t.bySkill, level: G.levelFromXp(t.overall).level, streaks: s.items.map(i => { const x = G.habitStreak(i, ix, tk); return [i.id, x.current, x.best, x.freezes, x.frozen.length]; }), done: s.items.map(i => G.doneState(i, ib, ix, tk)), week: G.weekRecap(s, G.addDays(G.weekStartKey(tk), -7), 4), goal: G.weekQuest(s, tk, 4), today: G.todayProgress(s, tk).done, ach: s.achievements.map(a => a.id + '/' + a.threshold + '/' + !!a.unlockedAt).sort(), next: [r.unlocked.length, r.created.length], year: strip(G.yearStats(s, 2026, tk), []) };
+}
+
+(async () => {
+  const A = load(OLD), B = load(NEW); let checks = 0, diff = 0, first = '';
+  for (let i = 1; i <= 60; i++) { const { st, now, tk } = history(A, i * 7919), a = JSON.stringify(numbers(A, st, now, tk)), b = JSON.stringify(numbers(B, st, now, tk)); checks += st.completions.length; if (a !== b) { diff++; first = first || `history ${i}`; } }
+  check(`60 made-up histories saved by the older version (${checks} check-offs): records, XP, levels, streaks, freezes, achievements, recap and year are the same`, !diff, diff + ' differ, ' + first);
+
+  const sb = await SB.start(); await sb.addUser('test@example.com', 'pw'); let root = OLD;
+  const srv = http.createServer((q, r) => { let p = decodeURIComponent(new URL(q.url, 'http://x').pathname); if (p === '/config.js') { r.writeHead(200, { 'Content-Type': 'text/javascript' }); return r.end(`window.HABITS_CONFIG={supabaseUrl:'${sb.url}',supabasePublishableKey:'${sb.key}'};`); } if (p.endsWith('/')) p += 'index.html'; const f = path.join(root, p); if (!fs.existsSync(f)) { r.writeHead(404); return r.end(); } r.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); r.end(fs.readFileSync(f)); });
+  await new Promise(r => srv.listen(0, '127.0.0.1', r)); const url = `http://127.0.0.1:${srv.address().port}/`;
+  const b = await chromium.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', args: ['--no-sandbox', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'] }), c = await b.newContext({ viewport: { width: 390, height: 844 } }), errs = [];
+  const p = await c.newPage(); p.on('pageerror', e => errs.push(e.message)); p.on('dialog', d => d.accept());
+  const ready = async () => { await p.waitForFunction(() => typeof booted !== 'undefined' && booted); await sleep(500); }, ver = () => p.evaluate(() => APP_VERSION);
+  const { st } = history(A, 4242); await p.goto(url); await ready();
+  await p.evaluate(async st => { st.settings.onboarded = true; for (const k of ['categories', 'skills', 'items', 'completions', 'achievements', 'reviews']) S[k] = st[k]; Object.assign(S.settings, st.settings); recompute(); await persist([...['categories', 'skills', 'achievements'].map(s => ({ store: s, clear: true })), ...['categories', 'skills', 'items', 'completions', 'achievements'].flatMap(s => S[s].map(r => ({ store: s, put: r }))), { store: 'settings', put: S.settings }]); await Sync.signIn('test@example.com', 'pw'); while (Sync.running) await new Promise(r => setTimeout(r, 50)); await Sync.run(); }, st);
+  const see = () => p.evaluate(async () => { const g = async s => (await DB.getAll(s)); const cs = await g('completions'), it = await g('items'); return { v: APP_VERSION, items: it.length, comps: cs.length, xp: cs.reduce((a, c) => a + c.xp, 0), shown: [S.items.length, S.completions.length, TOTALS.overall, Game.levelFromXp(TOTALS.overall).level], streaks: S.items.filter(i => i.type === 'habit').map(i => Game.habitStreak(i, IDX, todayKey()).current).join(), ach: S.achievements.filter(a => a.unlockedAt).length, waiting: Sync.pendingCount() }; });
+  const acc = async () => { const r = await sb.rows('where not deleted'); return [r.filter(x => x.store === 'items').length, r.filter(x => x.store === 'completions').length].join(); };
+  const before = await see(); check('signed in on the older version, everything in the account', before.v === '1.6.0' && await acc() === [before.items, before.comps].join() && !before.waiting, JSON.stringify([before, await acc()]));
+
+  // Something ticked and something typed, then the update arrives and the app reloads.
+  const h = await p.evaluate(() => S.items.find(i => i.type === 'habit' && i.timesPerDay === 1 && !Game.isDone(i, Game.byId(S.items), IDX, todayKey())).id);
+  await p.evaluate(async h => { go('#/habits'); await new Promise(r => setTimeout(r, 200)); toggleItem(h, null); await writeQueue; Sheet.push(itemSheet(h)); }, h); await p.waitForSelector('#f-notes'); await p.fill('#f-notes', 'typed before the update'); await p.evaluate(() => document.querySelector('#f-notes').blur());
+  const mid = await see(); root = NEW; await sleep(200); await p.reload(); await ready(); await sleep(2500); await p.reload(); await ready();
+  const after = await see(), notes = await p.evaluate(h => itemById(h).notes, h);
+  check('updated to the new version by a real service worker', after.v !== '1.6.0' && (await p.evaluate(async () => (await caches.keys()).join())).endsWith(after.v), after.v);
+  check('after the update: 0 records lost, the same XP, level, streaks and achievements', mid.items === after.items && mid.comps === after.comps && mid.xp === after.xp && JSON.stringify(mid.shown) === JSON.stringify(after.shown) && mid.streaks === after.streaks && mid.ach === after.ach, JSON.stringify([mid, after]));
+  check('what was ticked and typed before it is still there', notes === 'typed before the update' && after.comps === before.comps + await p.evaluate(h => S.completions.filter(c => c.itemId === h && c.dayKey === todayKey()).length, h) + (mid.comps - before.comps - 1), notes);
+
+  // Use the new version: edits of every kind, typed text cut off by the reload, then sync.
+  await p.evaluate(async h => { const w = ms => new Promise(r => setTimeout(r, ms)); updateItem(h, { repeat: { kind: 'custom', days: [1, 2, 3, 4, 5, 6] } }); setItemSkill(h, 'sk_clarity'); addItem({ text: 'Made on the new version', type: 'task' }); const t = S.items.find(i => i.text === 'Made on the new version'); toggleItem(t.id, null); saveSettings({ weeklyGoal: 60 }); await writeQueue; await w(100); go('#/habits'); await w(150); Sheet.push(itemSheet(h)); }, h);
+  await p.waitForSelector('#f-notes'); await p.fill('#f-notes', 'typed on the new version'); await p.reload(); await ready(); await p.evaluate(async () => { await Sync.run(); while (Sync.running) await new Promise(r => setTimeout(r, 50)); await Sync.run(); });
+  const used = await see(), t2 = await p.evaluate(h => itemById(h).notes, h); check('a reload in the middle of typing keeps the text', t2 === 'typed on the new version', t2); check('the account agrees after that', await acc() === [used.items, used.comps].join() && !used.waiting, JSON.stringify([used, await acc()]));
+
+  // Undo: the older version opens the data, edits it, saves and syncs.
+  root = OLD; await p.evaluate(async () => { for (const r of await navigator.serviceWorker.getRegistrations()) await r.update().catch(() => {}); }); await sleep(1500); await p.reload(); await ready(); await sleep(1500); await p.reload(); await ready();
+  const undone = await see(); check('undo: the older version opens the new data, nothing lost, doubled or counted differently (XP, level, achievements)', undone.v === '1.6.0' && undone.items === used.items && undone.comps === used.comps && JSON.stringify(undone.shown) === JSON.stringify(used.shown) && undone.ach === used.ach, JSON.stringify([used, undone]));
+  const n0 = undone.comps; const e = await p.evaluate(async h => { updateItem(h, { notes: 'edited after the undo' }); const x = S.items.find(i => i.type === 'habit' && i.id !== h && i.timesPerDay === 1 && !Game.isDone(i, Game.byId(S.items), IDX, todayKey())); if (x) toggleItem(x.id, null); await writeQueue; await Sync.run(); while (Sync.running) await new Promise(r => setTimeout(r, 50)); await Sync.run(); return x ? 1 : 0; }, h);
+  const rows = await sb.rows(`where store='items' and id='${h}'`), end = await see(); check('undo: it edits, saves and syncs', end.comps === n0 + e && rows[0].data.notes === 'edited after the undo' && await acc() === [end.items, end.comps].join() && !end.waiting, JSON.stringify([end, await acc(), rows[0].data.notes]));
+  root = NEW; await p.reload(); await ready(); await sleep(1500); await p.reload(); await ready(); await p.evaluate(async () => { await Sync.run(); }); const again = await see(); check('and the new version takes over again: nothing lost', again.v !== '1.6.0' && again.items === end.items && again.comps === end.comps && again.xp === end.xp, JSON.stringify([end, again]));
+  srv.close(); srv.closeAllConnections(); await p.reload(); await ready(); check('offline start on the new version', (await see()).comps === again.comps, ''); check('no page errors', !errs.length, errs.slice(0, 3).join(' | '));
+  await b.close(); await sb.stop(); process.exit(bad ? 1 : 0);
+})().catch(e => { console.error(e); process.exit(2); });
