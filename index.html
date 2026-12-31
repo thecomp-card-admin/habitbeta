@@ -806,7 +806,8 @@ const Store = {
       const e = { store: o.store, id, soft: !!o.soft && (!was || was.soft || was.put === undefined), silent: !!(opts && opts.silent) && (!was || was.silent) };
       if (o.put) e.put = JSON.parse(JSON.stringify(o.put)); else e.del = true;
       // What the record was based on when this was queued: news from another tab may arrive before the save's turn comes.
-      if (SYNCED.has(o.store)) e.base = this.base.get(k) || null;
+      const fly = !was && this.flying && this.flying.get(k); // a save of it is being written right now: this one builds on that
+      if (SYNCED.has(o.store)) e.base = fly && fly.put ? JSON.stringify(fly.put) : this.base.get(k) || null;
       this.queue.set(k, e);
     }
   },
@@ -817,7 +818,7 @@ const Store = {
     let res;
     try { res = await this.commit([...batch.values()]); }
     catch (e) {
-      for (const [k, x] of batch) { const n = this.queue.get(k); if (!n) this.queue.set(k, x); else { n.silent = n.silent && x.silent; n.soft = n.soft && x.soft; } }
+      for (const [k, x] of batch) { const n = this.queue.get(k); if (!n) this.queue.set(k, x); else { n.silent = n.silent && x.silent; n.soft = n.soft && x.soft; n.base = x.base; } }
       this.flying = null;
       this.fail(e);
       return false;
@@ -848,10 +849,11 @@ const Store = {
     if (!list.length) return;
     try { localStorage.setItem(this.stashKey + this.tab, JSON.stringify(list)); this.stashed = true; } catch (e) { /* full: the red bar says so */ }
   },
+  dropStash() { this.stashed = false; try { for (const k of Object.keys(localStorage)) if (k.startsWith(this.stashKey)) localStorage.removeItem(k); } catch (e) { /* nothing kept */ } },
   async unstash() {
     let keys = [];
     try { keys = Object.keys(localStorage).filter(k => k.startsWith(this.stashKey)); } catch (e) { return; }
-    const ops = [];
+    const ops = [], skipped = [], at = nowIso();
     for (const k of keys) {
       let list = []; try { list = JSON.parse(localStorage.getItem(k)) || []; } catch (e) { /* unreadable */ }
       for (const e of list) {
@@ -860,13 +862,15 @@ const Store = {
         if (!cur) { if (!base && !e.soft && !(m && m.x)) { S[e.store].push(e.put); ops.push({ store: e.store, put: e.put }); } continue; }
         if (!base) continue;
         const C = Game.toFields(e.store, cur), B = Game.toFields(e.store, base), j = JSON.stringify;
-        const fields = Game.changedFields(e.store, base, e.put).filter(f => j(C[f]) === j(B[f]));
+        const M = Game.toFields(e.store, e.put), all = Game.changedFields(e.store, base, e.put), fields = all.filter(f => j(C[f]) === j(B[f]));
+        for (const f of all) if (!fields.includes(f) && j(C[f]) !== j(M[f]) && Game.fieldLabel(e.store, f)) skipped.push({ at, store: e.store, id: e.id, field: f, value: M[f] === undefined ? null : M[f], side: 'here', title: lostTitle({ store: e.store, id: e.id, field: f }) });
         if (!fields.length) continue;
         const next = this.onTop(e.store, cur, e.put, fields);
         for (const f of Object.keys(cur)) if (next[f] === undefined) delete cur[f];
         Object.assign(cur, next); ops.push({ store: e.store, put: cur, soft: e.soft });
       }
     }
+    if (skipped.length) { Replaced.list = skipped.concat(Replaced.list).slice(0, KEPT); ops.push({ store: 'secrets', put: { id: 'replaced', list: Replaced.list } }); }
     if (ops.length && !await persist(ops)) return;
     try { for (const k of keys) localStorage.removeItem(k); } catch (e) { /* nothing */ }
   },
@@ -955,7 +959,7 @@ const Store = {
       if (!cur) {
         if ((this.queue.get(x.key) || {}).del) continue;
         S[x.store].push(JSON.parse(JSON.stringify(x.rec))); if (maps[x.store]) maps[x.store].set(x.id, S[x.store].length - 1);
-        touched.add(x.key); continue;
+        touched.add(x.key); (touched.fresh = touched.fresh || new Set()).add(x.key); continue;
       }
       const keys = base ? Game.changedFields(x.store, base, cur) : [];
       const next = keys.length ? this.onTop(x.store, x.rec, cur, keys) : JSON.parse(JSON.stringify(x.rec));
@@ -1007,6 +1011,7 @@ const Store = {
       this.bump(got[0], a);
     });
     this.stale = false;
+    this.dropStash();
     this.queue = new Map([...this.queue].filter(([, e]) => !SYNCED.has(e.store)));
     for (const s of Game.SYNC_STORES) if (s !== 'settings') S[s] = (next[s] || []).slice();
     S.settings = next.settings;
@@ -1059,12 +1064,12 @@ function saveBar() {
   const full = /quota|storage full|no space/i.test(`${Store.failed.name} ${Store.failed.message}`);
   el.innerHTML = `<b>NOT SAVED</b> ${full ? 'This device’s storage is full.' : 'This device couldn’t save.'} Keep the app open${full ? ' and free up some space' : ''}; it keeps trying. <button data-act="save-retry">Try now</button>`;
 }
-// Values that lost to a newer edit, kept on this device so you can get them back (the newest 80). Written inside the
+// Values that lost to a newer edit, kept on this device so you can get them back (the newest 200). Written inside the
 // save that replaced them. → { rows, list }
 function keepLost(lost, a, row, out) {
   const at = nowIso();
   const rows = lost.map(l => ({ at, store: l.store, id: l.id, field: l.field, value: l.value === undefined ? null : l.value, side: l.side, title: lostTitle(l, out) }));
-  const list = rows.concat((row && row.list) || []).slice(0, 80);
+  const list = rows.concat((row && row.list) || []).slice(0, KEPT);
   a.put('secrets', { id: 'replaced', list });
   return { rows, list };
 }
@@ -1074,6 +1079,7 @@ function lostTitle(l, out) {
   const rec = (l.field === null && l.value) || ((out || []).find(x => x.store === l.store && x.id === l.id) || {}).rec || (S[l.store] || []).find(r => r.id === l.id) || {};
   return String(rec.text || rec.name || 'Item');
 }
+const KEPT = 200;
 const Replaced = {
   list: [],
   // An editor saves over a value that changed elsewhere while it was open: keep the one it covers.
@@ -1081,7 +1087,7 @@ const Replaced = {
     const cur = Game.toFields(store, rec)[field], j = JSON.stringify;
     if (cur === undefined || j(cur) === j(seen) || j(cur) === j(mine)) return;
     const row = { at: nowIso(), store, id: rec.id, field, value: cur, side: 'other', title: lostTitle({ store, id: rec.id, field }) };
-    this.add({ rows: [row], list: [row].concat(this.list).slice(0, 80) });
+    this.add({ rows: [row], list: [row].concat(this.list).slice(0, KEPT) });
     persist([{ store: 'secrets', put: { id: 'replaced', list: this.list } }], { silent: true });
   },
   add(told) {
@@ -1095,18 +1101,21 @@ const Replaced = {
 // Records changed under this page: by a sync, another tab, or a merge.
 function afterStore(touched, opts) {
   const has = p => [...touched].some(k => k.startsWith(p));
-  const follow = [];
+  const follow = [], compById = new Map(S.completions.map(c => [c.id, c]));
   if (has('completions:') || has('items:')) {
+    // A copy that was merged into another habit, ticked or changed on a device that didn't know: it joins the kept one.
+    const late = Game.lateMerges(gameState());
+    for (const x of late.completions) { x.completion.itemId = x.itemId; follow.push({ store: 'completions', put: x.completion, soft: true }); touched.add('completions:' + x.completion.id); }
+    if (late.items.length) { const rm = new Set(late.items.map(i => i.id)); S.items = S.items.filter(i => !rm.has(i.id)); for (const i of late.items) follow.push({ store: 'items', del: i.id }); }
     const ids = new Set();
-    for (const k of touched) { const x = Game.splitSyncKey(k); if (x.store === 'items') ids.add(x.id); else if (x.store === 'completions') { const c = S.completions.find(y => y.id === x.id); if (c) ids.add(c.itemId); } }
+    for (const k of touched) { const x = Game.splitSyncKey(k); if (x.store === 'items') ids.add(x.id); else if (x.store === 'completions') { const c = compById.get(x.id); if (c) ids.add(c.itemId); } }
     // History follows the item's skill, also when it was made by a device that didn't know about the change yet.
     for (const x of Game.strayCompletions(gameState(), ids)) { x.completion.skillId = x.skillId; follow.push({ store: 'completions', put: x.completion, soft: true }); }
   }
-  if (opts && opts.fromSync && has('completions:')) {
+  if (opts && opts.fromSync && touched.fresh) {
     // The same thing checked off on two devices before they synced counts once.
-    const keys = new Set();
-    for (const k of touched) if (k.startsWith('completions:')) { const c = S.completions.find(y => y.id === k.slice(12)); if (c) keys.add(c.itemId + '|' + c.dayKey); }
-    const extra = Game.doubleCompletions(gameState(), keys);
+    const fresh = new Set([...touched.fresh].filter(k => k.startsWith('completions:')).map(k => k.slice(12)));
+    const extra = Game.doubleCompletions(gameState(), fresh, todayKey());
     if (extra.length) {
       const rm = new Set(extra.map(c => c.id));
       S.completions = S.completions.filter(c => !rm.has(c.id));
@@ -1378,7 +1387,7 @@ function createDayLists(kind) {
 }
 // One habit instead of several same-named copies: one streak, one row per day.
 function mergeHabits(ids) {
-  const plan = Game.planMergeHabits(gameState(), ids);
+  const plan = Game.planMergeHabits(gameState(), ids, todayKey());
   if (!plan) return;
   const ops = [];
   const keep = itemById(plan.keep.id);
@@ -3002,8 +3011,8 @@ function itemSheet(id) {
       const cat = root.querySelector('#f-cat'); if (cat) cat.addEventListener('change', () => { updateItem(id, { categoryId: cat.value || null }); Sheet.rerender(); refreshListBody(); });
       const skSel = root.querySelector('#f-skill'); if (skSel) skSel.addEventListener('change', () => { flushSheetInputs(); setItemSkill(id, skSel.value || null); Sheet.rerender(); refreshListBody(); });
       for (const el of root.querySelectorAll('#f-notes')) el.addEventListener('input', () => { clearTimeout(typedTimer); typedTimer = setTimeout(saveTyped, 500); });
-      const t = root.querySelector('#f-text'); if (t) t.addEventListener('change', () => { if (t.value.trim()) { updateItem(id, { text: t.value.trim() }); if (this.seen) this.seen.text = t.value.trim(); } });
-      const n = root.querySelector('#f-notes'); if (n) n.addEventListener('change', () => { updateItem(id, { notes: n.value }); if (this.seen) this.seen.notes = n.value; });
+      const t = root.querySelector('#f-text'); if (t) t.addEventListener('change', () => this.keepTyped());
+      const n = root.querySelector('#f-notes'); if (n) n.addEventListener('change', () => this.keepTyped());
     },
   };
 }
@@ -3352,7 +3361,7 @@ async function importBackupFile(file) {
   if (!v.ok) { toast(v.error, { ms: 6000 }); return; }
   const d = v.data;
   const linked = Sync.tracking(), synced = Sync.active();
-  if (synced) { try { await Sync.pull(); } catch (e) { /* offline: the account is looked at again before anything goes up */ } }
+  if (synced && !Sync.restore) { try { await Sync.pull(); } catch (e) { /* offline: the account is looked at again before anything goes up */ } }
   const gone = Game.restoreLosses(S, d);
   if (!confirm(`Replace all current data${IS_BETA ? ' in the beta' : ''} with this backup?${linked ? `\n\nThis device syncs with ${Sync.st.email}, so this also replaces your synced data on every device${synced ? '' : ' the next time this device syncs'}.` : ''}\n\nIn the backup: ${d.categories.length} lists · ${d.skills.length} skills · ${d.items.length} items · ${d.completions.length} check-offs.\n\n${gone.text ? `Here now and not in the backup, so they go: ${gone.text}.` : 'Everything here now is in the backup too.'}`)) return;
   if (!await replaceAllData(d)) return;
@@ -3382,7 +3391,7 @@ async function replaceAllData(d) {
 }
 async function wipeDevice() {
   await Store.run(() => DB.write(DB.STORES.map(s => ({ store: s, clear: true }))));
-  Draft.clear();
+  Draft.clear(); Store.queue = new Map(); Store.failed = null; clearTimeout(Store.timer); Store.dropStash();
   Store.tell('erased');
 }
 async function eraseAll() {
@@ -3560,7 +3569,7 @@ const Sync = {
     const keys = this.keysOf(d), have = new Set(keys), now = Date.now();
     const meta = this.metaFor(keys, this.meta);
     for (const m of this.meta.values()) if (!have.has(m.id)) meta.push(m.x && !m.d ? m : Game.stampEdit(m, m.id, { deleted: true }, this.st.deviceId, now));
-    const flag = { id: 'syncRestore', at: now };
+    const flag = { id: 'syncRestore', at: now, top: meta.reduce((n, m) => Math.max(n, Number(m.u) || 0), 0) };
     return { meta, secrets: [flag], flag };
   },
 
@@ -3746,7 +3755,7 @@ const Sync = {
       if (ep !== undefined && ep !== this.epoch) throw syncErr('cancelled', 'Stopped.');
       const list = rows.filter(r => r && Game.SYNC_STORES.includes(r.store) && r.id !== undefined && r.id !== null && !(r.store === 'settings' && (r.deleted || !r.data)));
       if (!list.length) return 0;
-      const tk = todayKey(), now = Date.now(), device = this.st.deviceId, all = list.length > 300;
+      const tk = todayKey(), now = Date.now(), device = this.st.deviceId, all = list.length > 1000 && list.length > this.meta.size / 5;
       const stores = [...new Set(list.map(r => r.store))];
       const reads = [['secrets', 'rev'], ['secrets', 'replaced']];
       if (all) reads.push(['syncmeta'], ...stores.map(s => [s]));
@@ -3813,7 +3822,8 @@ const Sync = {
   // This device becomes a copy of the account.
   async takeAccount(rows, newest, over) {
     const tk = todayKey(), next = { categories: [], skills: [], items: [], completions: [], achievements: [], reviews: [] }, meta = [];
-    const settings = Object.assign({}, S.settings, over && over.settings);
+    const settings = Object.assign({}, S.settings);
+    if (over && over.settings) { for (const k of Game.SYNCED_SETTINGS) delete settings[k]; Object.assign(settings, over.settings); } // nothing of the other account stays
     for (const r of rows) {
       if (!Game.SYNC_STORES.includes(r.store)) continue;
       const g = Game.mergeRow(r.store, null, null, r, this.st.deviceId, 0, tk);
@@ -3926,6 +3936,7 @@ const Sync = {
       Object.assign(this.st, { email: who, lost: false, url: this.cfg.url });
       await this.saveState();
       this.retryMs = 0; this.needsUpdate = false;
+      Store.tell('all');
       this.run();
       return 'resumed';
     }
@@ -3986,6 +3997,15 @@ const Sync = {
       const next = { categories: [], skills: [], items: [], completions: [], achievements: [], reviews: [] };
       const metas = new Map(got.map(([, g]) => [g.meta.id, g.meta])), up = plan.upload.concat(plan.keepLocal), lost = [];
       const keep = new Set(plan.keepLocal);
+      // One core value written on both devices (the same name) is one: its notes here move to the account's.
+      const cs0 = got.find(([r]) => r.store === 'settings'), theirs = (cs0 && Game.normalizeSyncedSettings(cs0[1].rec).coreValues) || [], rename = new Map();
+      for (const v of here.settings.coreValues || []) { const o = theirs.find(x => x.id !== v.id && !theirs.some(y => y.id === v.id) && x.name.trim().toLowerCase() === v.name.trim().toLowerCase()); if (o) rename.set(v.id, o.id); }
+      for (const r of here.reviews) {
+        const k = Game.syncKey('reviews', r.id), j = Game.joinReview(cloud.get(k) || null, r, rename);
+        mine.set(k, j.rec);
+        for (const l of j.lost) lost.push({ at: nowIso(), store: 'reviews', id: r.id, field: l.field, value: l.value, side: 'other', title: lostTitle({ store: 'reviews', id: r.id, field: l.field }) });
+        if (cloud.has(k) && Game.changedFields('reviews', cloud.get(k), j.rec).length && !keep.has(k)) { keep.add(k); up.push(k); }
+      }
       for (const [r, g] of live) if (!keep.has(Game.syncKey(r.store, r.id))) next[r.store].push(g.rec);
       for (const k of up) next[Game.splitSyncKey(k).store].push(mine.get(k));
       const uploadIds = new Set(plan.upload);
@@ -4002,7 +4022,7 @@ const Sync = {
       const values = Game.mergeCoreValues(next.settings.coreValues || [], here.settings.coreValues || []);
       if (!cs || values.length !== (next.settings.coreValues || []).length) { next.settings.coreValues = values; up.push('settings:settings'); }
       for (const m of this.metaFor(up, metas)) metas.set(m.id, m);
-      const st = Object.assign({}, this.st, link, { cursor: newest }), list = lost.concat(Replaced.list).slice(0, 80);
+      const st = Object.assign({}, this.st, link, { cursor: newest }), list = lost.concat(Replaced.list).slice(0, KEPT);
       await Store.replaceAll(next, [...metas.values()], [st, { id: 'syncRestore', gone: true }].concat(lost.length ? [{ id: 'replaced', list }] : []));
       Object.assign(this.st, st); this.restore = null; Replaced.list = list;
     });
@@ -4015,6 +4035,7 @@ const Sync = {
     if (this.st && this.st.userId) this.st.lost = !!lost;
     await persist([{ store: 'secrets', del: 'syncSession' }].concat(this.st ? [{ store: 'secrets', put: Object.assign({}, this.st) }] : []), { silent: true });
     this.setStatus(lost ? 'expired' : 'signed-out');
+    Store.tell('all'); // other tabs stop syncing too
   },
   async signOut() {
     const tok = this.session && this.session.access_token;
@@ -4278,6 +4299,7 @@ function syncBannerHTML() {
 }
 // A backup was restored here, and other devices changed the account since: the backup or the account, never a mix.
 function restoreSheet() {
+  const top = (Sync.restore && Sync.restore.top) || Infinity, since = [...Sync.meta.values()].filter(m => m.d && Number(m.u) > top).length;
   const f = Sync.foreign || [], n = f.length, checks = f.filter(r => r.store === 'completions' && !r.deleted).length;
   return {
     kind: 'sync-restore', title: 'Backup or Account?', left: 'Later', right: null, busy: false,
@@ -4286,7 +4308,7 @@ function restoreSheet() {
         <button class="btn primary" data-act="sync-restore" data-v="backup">Use the Backup</button>
         <div class="note" style="margin:6px 0 14px">Those ${fmtNum(n)} change${n === 1 ? '' : 's'} go.</div>
         <button class="btn" data-act="sync-restore" data-v="account">Use My Account’s Data</button>
-        <div class="note" style="margin:6px 0 0">The restore is undone: this device goes back to what’s in your account.</div>`;
+        <div class="note" style="margin:6px 0 0">The restore is undone: this device goes back to what’s in your account.${since ? ` <b>The ${fmtNum(since)} change${since === 1 ? '' : 's'} you made here since then go${since === 1 ? 'es' : ''} too.</b>` : ''}</div>`;
     }
   };
 }

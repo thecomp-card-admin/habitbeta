@@ -1,4 +1,4 @@
-// Habits' own faults, one check each (H = the 29-30 Dec 2026 code check, C = Claude's own, T = found while fixing).
+// Habits' own faults, one check each (H = the 29-30 Dec 2026 code check, C = Claude's own, T = found while fixing, R M P X = found by the reviewer).
 // Real Chrome, a real Postgres with supabase/setup.sql, made-up data only.
 //   KIT=<folder with node_modules/pg and playwright-core> CHROME=/usr/bin/google-chrome \
 //   node tests/faults.cjs [folder of the version to test] [only,these] [folder of an older version, for the O checks]
@@ -276,6 +276,11 @@ const until = async (f, ms = 7000) => { const e = Date.now() + ms; let v; while 
     await net(c1, false); await net(c2, false); await tap(p, 3); await tap(q, 2); await net(c1, true); await sync(p); await net(c2, true); await sync(q); await sync(p); await sync(q); const d = [await see(p), await see(q)].join();
     return [a === '5/50,5/50' && d === '8/80,8/80', a + ' then ' + d];
   });
+  await check('C1d', 'a target lowered today keeps what was done under the higher one', async () => {
+    const { p, q } = await pair([{ id: 'w', timesPerDay: 8, tier: 1 }]);
+    await p.evaluate(async () => { for (let i = 0; i < 6; i++) toggleItem('w', null); await writeQueue; updateItem('w', { timesPerDay: 4 }); await writeQueue; }); await sync(p); await sync(q); await sync(p);
+    const r = [await p.evaluate(() => S.completions.length), await q.evaluate(() => S.completions.length)]; return [r.join() === '6,6', r.join()];
+  });
   await check('C2', 'adding a day to a habit doesn’t rewrite its streak', async () => {
     const c = await device(), p = await open(c);
     const r = await p.evaluate(async () => { const cs = []; let d = 1; while (cs.length < 40) { const k = Game.addDays(todayKey(), -d), w = Game.weekdayOf(k); if (w >= 1 && w <= 5) cs.push(comp('c' + d, 'h', d)); d++; } await seed([mk('h', { repeat: { kind: 'custom', days: [1, 2, 3, 4, 5] } })], cs); const a = Game.habitStreak(itemById('h'), IDX, todayKey()).current; updateItem('h', { repeat: { kind: 'custom', days: [1, 2, 3, 4, 5, 6] } }); await writeQueue; const b = Game.habitStreak(itemById('h'), IDX, todayKey()).current; updateItem('h', { timesPerDay: 3 }); await writeQueue; return [a, b, Game.habitStreak(itemById('h'), IDX, todayKey()).current]; });
@@ -339,6 +344,151 @@ const until = async (f, ms = 7000) => { const e = Date.now() + ms; let v; while 
     const w = (t, k, v) => t.evaluate(async ([k, v]) => { const r = getReview('annual', 2026); r.answers[k] = v; await Promise.resolve(saveReview(r)); await writeQueue; }, [k, v]); await w(p, 'wentWell', 'ran'); await sleep(30); await w(q, 'notWell', 'sleep');
     await net(c1, true); await sync(p); await net(c2, true); await sync(q); await sync(p); const see = t => t.evaluate(() => { const a = getReview('annual', 2026).answers; return a.wentWell + a.notWell; }), a = await see(p), d = await see(q); return [a === 'ransleep' && a === d, a + ' ' + d];
   });
+  // ---- found by the reviewer of 1.7 (30 Dec 2026)
+  const cnt = t => t.evaluate(() => S.completions.length + ' check-offs, ' + TOTALS.overall + ' XP');
+  await check('R1', 'history from before 1.7 (3 a day, lowered to 1 back then) survives a skill change', async () => {
+    const comps = []; for (let d = 1; d <= 10; d++) for (let k = 0; k < 3; k++) comps.push([`w${d}_${k}`, 'h', d, { at: undefined }]);
+    const { p, q } = await pair([{ id: 'h', text: 'Water', timesPerDay: 1 }], comps);
+    const before = [await cnt(p), await cnt(q)];
+    await p.evaluate(async () => { setItemSkill('h', 'sk_vitality'); await writeQueue; }); await sync(p); await sync(q); await sync(p);
+    const after = [await cnt(p), await cnt(q)], live = (await cloud('completions')).filter(x => !x.deleted).length;
+    return [after[0] === before[0] && after[1] === before[1], JSON.stringify({ before, after, live })];
+  });
+  await check('R1b', '1.7 only: 3 check-ins today, then lowered to 1 a day', async () => {
+    const { p, q } = await pair([{ id: 'h', text: 'Water', timesPerDay: 3 }]);
+    await p.evaluate(async () => { for (let i = 0; i < 3; i++) { toggleItem('h', null); await writeQueue; } updateItem('h', { timesPerDay: 1 }); await writeQueue; });
+    const b4 = await cnt(p); await sync(p); await sync(q); await sync(p); const a = [await cnt(p), await cnt(q)];
+    return [a[0] === b4 && a[1] === b4, JSON.stringify({ b4, a })];
+  });
+  await check('R1c', 'merge duplicates: history the same on every device after', async () => {
+    const comps = []; for (let d = 1; d <= 5; d++) comps.push([`a${d}`, 'h', d], [`b${d}`, 'g', d]);
+    const { p, q } = await pair([{ id: 'h', text: 'Pray' }, { id: 'g', text: 'Pray', sortOrder: 2 }], comps);
+    await p.evaluate(async () => { mergeHabits(['h', 'g']); await writeQueue; }); const b4 = await cnt(p); await sync(p); await sync(q); await sync(p);
+    const a = [await cnt(p), await cnt(q)]; return [a[0] === b4 && a[1] === b4, JSON.stringify({ b4, a })];
+  });
+  await check('R2', 'notes left focused on the laptop, phone changes them later, laptop clicks elsewhere', async () => {
+    const { p, q } = await pair([{ id: 'h', text: 'Read', notes: '' }]);
+    await q.evaluate(async () => { go('#/habits'); await idle(150); Sheet.push(itemSheet('h')); await idle(150); });
+    await q.click('#f-notes'); await q.keyboard.type('draft'); await sleep(900); await sync(q); await sync(p);
+    await p.evaluate(async () => { updateItem('h', { notes: 'draft, then the long version from the phone' }); await writeQueue; }); await sync(p); await sync(q);
+    const mid = await q.evaluate(() => itemById('h').notes);
+    await q.click('[data-act=sheet-right]'); await sleep(400); await sync(q); await sync(p);
+    const r = [await p.evaluate(() => itemById('h').notes), await q.evaluate(() => itemById('h').notes)], k = await kept(q) + await kept(p);
+    return [/long version/.test(r[0]) || /long version/.test(k), JSON.stringify({ mid, r, kept: k })];
+  });
+  await check('R2t', 'same with the title', async () => {
+    const { p, q } = await pair([{ id: 'h', text: 'Read', notes: '' }]);
+    await q.evaluate(async () => { go('#/habits'); await idle(150); Sheet.push(itemSheet('h')); await idle(150); });
+    await q.click('#f-text'); await q.keyboard.press('End'); await q.keyboard.type(' x');
+    await p.evaluate(async () => { addItem({ text: 'ping', type: 'task' }); await writeQueue; }); await sync(p); await sync(q); await sync(q); await sync(p);
+    await p.evaluate(async () => { updateItem('h', { text: 'Read War and Peace' }); await writeQueue; }); await sync(p); await sync(q);
+    const mid = await q.evaluate(() => itemById('h').text);
+    await q.click('[data-act=sheet-right]'); await sleep(400); await sync(q); await sync(p);
+    const r = await p.evaluate(() => itemById('h').text), k = await kept(q) + await kept(p);
+    return [/Peace/.test(r) || /Peace/.test(k), JSON.stringify({ mid, r, kept: k })];
+  });
+  await check('R3', 'restore waiting for a choice (Later), another import opened and cancelled', async () => {
+    const { c1, p, q } = await pair([{ id: 'h' }, { id: 'g' }], [['c1', 'h', 2]]);
+    const bk = await p.evaluate(() => JSON.stringify(Game.buildBackup(gameState(), '1', nowIso())));
+    await p.evaluate(async () => { updateItem('h', { text: 'Later name' }); toggleItem('g', null); await writeQueue; }); await sync(p); await sync(q);
+    await net(c1, false);
+    await p.evaluate(async bk => { await importBackupFile({ text: async () => bk }); await writeQueue; }, bk); await sleep(50);
+    await q.evaluate(async () => { toggleItem('h', null); addItem({ text: 'Added elsewhere', type: 'task' }); await writeQueue; }); await sync(q);
+    await net(c1, true); await p.evaluate(() => { Sync.retryMs = 0; return Sync.run(); });
+    const asked = await until(() => p.evaluate(() => !!document.querySelector('[data-act=sync-restore]')), 3000);
+    await p.evaluate(async () => { document.querySelector('[data-act=sheet-left]').click(); await idle(200); });
+    const st = await p.evaluate(() => Sync.status);
+    await p.evaluate(async bk => { window.confirm = () => false; await importBackupFile({ text: async () => bk }); await writeQueue; Sync.retryMs = 0; await Sync.run(); await idle(300); }, bk);
+    const asked2 = await p.evaluate(() => [Sync.status, !!Sync.restore, !!document.querySelector('[data-act=sync-restore]')]);
+    await sync(p); await sync(q); await sync(p);
+    const see = t => t.evaluate(() => JSON.stringify([S.items.map(i => i.text).sort(), S.completions.map(x => x.itemId).sort()])), r = [await see(p), await see(q)];
+    return [asked2[1] || asked2[2], JSON.stringify({ asked, st, asked2, r })];
+  });
+  await check('R4', 'restore, Later, more work, then the choice: it says that work would go too', async () => {
+    const { c1, p, q } = await pair([{ id: 'h' }, { id: 'g' }], [['c1', 'h', 2]]);
+    const bk = await p.evaluate(() => JSON.stringify(Game.buildBackup(gameState(), '1', nowIso())));
+    await net(c1, false); await p.evaluate(async bk => { await importBackupFile({ text: async () => bk }); await writeQueue; }, bk);
+    await q.evaluate(async () => { addItem({ text: 'Added elsewhere', type: 'task' }); await writeQueue; }); await sync(q);
+    await net(c1, true); await p.evaluate(() => { Sync.retryMs = 0; return Sync.run(); });
+    await until(() => p.evaluate(() => !!document.querySelector('[data-act=sync-restore]')), 3000);
+    await p.evaluate(async () => { document.querySelector('[data-act=sheet-left]').click(); await idle(200); toggleItem('h', null); toggleItem('g', null); addItem({ text: 'New after restore', type: 'task', notes: 'typed later' }); await writeQueue; });
+    const txt = await p.evaluate(async () => { document.querySelector('[data-act=restore-ask]') ? document.querySelector('[data-act=restore-ask]').click() : askRestore(true); await idle(200); const t = document.querySelector('.sheet').innerText; document.querySelector('[data-act=sync-restore][data-v=account]').click(); await idle(700); return t; });
+    const r = await p.evaluate(() => [S.items.map(i => i.text).sort(), S.completions.length]), k = await kept(p);
+    return [/3 changes you made here since then/.test(txt) || r[0].includes('New after restore'), JSON.stringify({ r, k, txt })];
+  });
+  await check('R5', 'a change undone while its save is on its way stays undone', async () => {
+    const c = await device(), p = await open(c); await p.evaluate(() => seed([mk('h', { tier: 2 })]));
+    const r = await p.evaluate(async () => { const out = []; for (const gap of [0, 1, 2, 3, 4, 6, 8]) { updateItem('h', { tier: 2 }); await writeQueue; updateItem('h', { tier: 5 }); await Promise.resolve(); for (let i = 0; i < 6; i++) await Promise.resolve(); if (gap) await new Promise(r => setTimeout(r, gap - 1)); const fl = !!Store.flying; updateItem('h', { tier: 2 }); await writeQueue; await idle(30); out.push([gap, fl, itemById('h').tier, (await disk('items'))[0].tier]); } return out; });
+    return [r.every(x => x[2] === 2 && x[3] === 2), JSON.stringify(r)];
+  });
+  await check('R6', 'erase all after a save that failed: nothing comes back', async () => {
+    const c = await device(), p = await open(c); await p.evaluate(() => seed([mk('h')])); await full(p, true);
+    await p.evaluate(async () => { addItem({ text: 'Private thing', type: 'task', notes: 'secret' }); await idle(300); });
+    await full(p, false); await p.evaluate(() => { clearTimeout(Store.timer); window.__full = false; });
+    await p.evaluate(() => { eraseAll(); }).catch(() => {}); await sleep(1500); await p.waitForFunction(() => typeof booted !== 'undefined' && booted);
+    const r = await p.evaluate(() => [S.items.map(i => i.text + '/' + i.notes), Object.keys(localStorage)]); return [r[0].length === 0, JSON.stringify(r)];
+  });
+  await check('R8', 'first sign-in, merge: the same year review, a different answer on each', async () => {
+    const c1 = await device(), p = await open(c1); await p.evaluate(async () => { const r = Game.normalizeReview({ kind: 'annual', year: 2026, answers: { notWell: 'Slept too little' }, updatedAt: '2026-12-01T00:00:00.000Z' }); S.reviews.push(r); await seed([mk('h')], [], [{ store: 'reviews', put: r }]); }); await signIn(p);
+    const c2 = await device(), q = await open(c2); await q.evaluate(async () => { const r = Game.normalizeReview({ kind: 'annual', year: 2026, answers: { wentWell: 'Ran 10k' }, updatedAt: '2026-12-20T00:00:00.000Z' }); S.reviews.push(r); await seed([mk('z')], [], [{ store: 'reviews', put: r }]); });
+    const pl = await signIn(q, 'merge'); await sync(q); await sync(p); const see = t => t.evaluate(() => JSON.stringify(S.reviews.map(r => r.answers))), r = [await see(p), await see(q)], k = await kept(p) + await kept(q);
+    return [/Slept/.test(r[0] + k) && /Ran/.test(r[0] + k), JSON.stringify({ pl, r, k })];
+  });
+  await check('M2', 'merge: the same core value made on both, notes written for it here', async () => {
+    const mkv = async (t, id, txt) => t.evaluate(async ([id, txt]) => { await seed([mk('i' + id)]); saveSettings({ coreValues: [Game.normalizeCoreValue({ id, name: 'Health', questions: 'q ' + id }, new Set())] }); const r = Game.normalizeReview({ kind: 'integrity', year: 2026, answers: { values: { [id]: txt } }, updatedAt: nowIso() }); S.reviews.push(r); await persist([{ store: 'reviews', put: r }]); }, [id, txt]);
+    const c1 = await device(), p = await open(c1); await mkv(p, 'va', 'from the account'); await signIn(p); const c2 = await device(), q = await open(c2); await sleep(30); await mkv(q, 'vb', 'from this device'); await signIn(q, 'merge'); await sync(q); await sync(p);
+    const r = await q.evaluate(async () => { RV.tab = 'integrity'; RV.year = 2026; go('#/review'); await idle(200); return [S.settings.coreValues.map(v => v.id), S.reviews.map(r => r.answers.values), [...document.querySelectorAll('[data-rq^="value:"]')].map(t => t.value)]; });
+    return [/from this device/.test(JSON.stringify(r[2])) || /from this/.test(await kept(q)), JSON.stringify([r, await kept(q)])];
+  });
+  await check('M4', 'sign out in one tab: the other tab stops too', async () => {
+    const { c1, p } = await pair([{ id: 'h' }]); const t = await open(c1); await sync(t); await p.evaluate(() => Sync.signOut()); await sleep(200);
+    await t.evaluate(async () => { updateItem('h', { notes: 'after sign out' }); await writeQueue; Sync.retryMs = 0; await Sync.run(); await idle(200); });
+    const n = (await cloud('items', 'h'))[0].data.notes, s = await t.evaluate(() => [Sync.status, Sync.active()]); return [n !== 'after sign out' && !s[1], JSON.stringify([n, s])];
+  });
+  await check('M6', 'switch account: nothing of the first account in the second, settings too', async () => {
+    const { p } = await pair([{ id: 'h' }]); await sb.addUser('third@example.com', 'pw3'); await p.evaluate(async () => { saveSettings({ weeklyGoal: 100, nudgeAt: '09:15' }); await writeQueue; }); await sync(p);
+    await p.evaluate(async () => { await Sync.signOut(); await Sync.signIn('third@example.com', 'pw3'); await Sync.join('switch'); await idle(300); await Sync.run(); }); const uid = (await sb.rows("")).map(r => r.user_id + '|' + r.store + r.id).filter(x => /items|completions/.test(x)); const r = await p.evaluate(() => [S.items.length, S.settings.weeklyGoal, S.settings.nudgeAt, S.categories.length]);
+    return [r[0] === 0 && r[1] !== 100, JSON.stringify([r, uid.length])];
+  });
+  await check('M7', 'merging duplicates keeps the streak the kept habit had', async () => {
+    const c = await device(), p = await open(c); const r = await p.evaluate(async () => {
+      const wd = Game.weekdayOf(todayKey()), cs = []; for (let i = 0; i < 6; i++) cs.push(comp('a' + i, 'h', i * 7));
+      await seed([mk('h', { text: 'Pray', repeat: { kind: 'weekly', days: [wd] } }), mk('g', { text: 'Pray', repeat: { kind: 'weekly', days: [(wd + 1) % 7] }, createdAt: nowIso(), sortOrder: 2 })], cs); const b = Game.habitStreak(itemById('h'), IDX, todayKey()).current; mergeHabits(['h', 'g']); await writeQueue; return [b, Game.habitStreak(itemById('h'), IDX, todayKey()).current]; });
+    return [r[1] >= r[0], JSON.stringify(r)];
+  });
+  await check('M8', 'sign out and erase after a failed save', async () => {
+    const { p } = await pair([{ id: 'h' }]); await full(p, true); await p.evaluate(async () => { addItem({ text: 'Private thing', type: 'task' }); await idle(200); }); 
+    await p.evaluate(() => { Sheet.push(syncSignOutSheet()); setTimeout(() => signOutChoice('erase'), 50); }); await sleep(2500); await p.waitForFunction(() => typeof booted !== 'undefined' && booted); await sleep(300);
+    const r = await p.evaluate(() => [S.items.map(i => i.text), Sync.st && Sync.st.userId, Object.keys(localStorage)]); return [!r[0].length, JSON.stringify(r)];
+  });
+  await check('P1', 'laptop’s note synced; phone (not pulled yet) edits the same note and leaves the app: the lost one is kept', async () => {
+    const { p, q } = await pair([{ id: 'h', text: 'Read', notes: '' }]);
+    await q.evaluate(async () => { updateItem('h', { notes: 'long note written on the laptop' }); await writeQueue; }); await sync(q); await sleep(30);
+    await p.evaluate(async () => { updateItem('h', { notes: 'phone note' }); await writeQueue; Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true }); document.dispatchEvent(new Event('visibilitychange')); await idle(500); });
+    await sync(q); await sync(p); await sync(q);
+    const r = [await p.evaluate(() => itemById('h').notes), await q.evaluate(() => itemById('h').notes)], k = await kept(p) + await kept(q); return [/laptop/.test(r.join() + k), JSON.stringify([r, k])];
+  });
+  await check('X4', 'one device merges duplicates, the other (offline) ticks the copy that goes', async () => {
+    const { p, c2, q } = await pair([{ id: 'h', text: 'Pray' }, { id: 'g', text: 'Pray', sortOrder: 2 }], [['a', 'h', 1], ['b', 'g', 2]]); await net(c2, false); await p.evaluate(async () => { mergeHabits(['h', 'g']); await writeQueue; }); await sync(p); await q.evaluate(async () => { toggleItem('g', null); await writeQueue; }); await net(c2, true); await sync(q); await sync(p); await sync(q);
+    const see = t => t.evaluate(() => JSON.stringify([S.items.map(i => i.id), S.completions.map(c => c.id + '>' + c.itemId).sort(), Game.isDone(itemById('h'), Game.byId(S.items), IDX, todayKey()), Game.habitStreak(itemById('h'), IDX, todayKey()).current, TOTALS.overall])), a = await see(p), d = await see(q); return [a === d && /true/.test(a), a + d];
+  });
+  await check('X4b', 'as X4, the copy has a skill (so ticking changes no item)', async () => {
+    const { p, c2, q } = await pair([{ id: 'h', text: 'Pray', skillId: 'sk_clarity', skillSource: 'user' }, { id: 'g', text: 'Pray', sortOrder: 2, skillId: 'sk_clarity', skillSource: 'user' }], [['a', 'h', 1, { skillId: 'sk_clarity' }], ['b', 'g', 2, { skillId: 'sk_clarity' }]]); await net(c2, false); await p.evaluate(async () => { mergeHabits(['h', 'g']); await writeQueue; }); await sync(p); await q.evaluate(async () => { toggleItem('g', null); await writeQueue; }); await net(c2, true); await sync(q); await sync(p); await sync(q);
+    const see = t => t.evaluate(() => JSON.stringify([S.items.map(i => i.id), S.completions.map(c => c.id + '>' + c.itemId).sort(), 'done today: ' + Game.isDone(itemById('h'), Game.byId(S.items), IDX, todayKey()), Game.habitStreak(itemById('h'), IDX, todayKey()).current, TOTALS.overall])), a = await see(p), d = await see(q); return [a === d && /today: true/.test(a), a + d];
+  });
+  await check('X7', 'clocks a day apart: edits, unticks and re-ticks follow the order they were made in', async () => {
+    const c1 = await device(0), p = await open(c1); await p.evaluate(() => seed([mk('h')])); await signIn(p); const c2 = await device(-3 * 36e5), q = await open(c2); await signIn(q); const out = [];
+    await p.evaluate(async () => { updateItem('h', { notes: 'one' }); toggleItem('h', null); await writeQueue; }); await sync(p); await sync(q);
+    await q.evaluate(async () => { updateItem('h', { notes: 'two' }); toggleItem('h', null); await writeQueue; }); await sync(q); await sync(p); out.push(await p.evaluate(() => itemById('h').notes + S.completions.length));
+    await q.evaluate(async () => { toggleItem('h', null); await writeQueue; }); await sync(q); await sync(p); await sync(q); out.push(await p.evaluate(() => S.completions.length), await q.evaluate(() => S.completions.length)); return [JSON.stringify(out) === '["two0",1,1]', JSON.stringify(out)];
+  });
+  await check('X8', 'duplicates merged, then a backup from before the merge restored: both habits are back, each with its own check-offs', async () => {
+    const { p, q } = await pair([{ id: 'h', text: 'Pray' }, { id: 'g', text: 'Pray', sortOrder: 2 }], [['a', 'h', 1], ['b', 'g', 2]]); const bk = await p.evaluate(() => JSON.stringify(Game.buildBackup(gameState(), '1', nowIso())));
+    await p.evaluate(async () => { mergeHabits(['h', 'g']); await writeQueue; }); await sync(p); await sync(q); const merged = await q.evaluate(() => S.items.length);
+    await p.evaluate(async bk => { await importBackupFile({ text: async () => bk }); await writeQueue; }, bk); await sleep(100); await sync(p); await sync(q); await sync(p);
+    const see = t => t.evaluate(() => JSON.stringify([S.items.map(i => i.id).sort(), S.completions.map(c => c.id + '>' + c.itemId).sort()])), r = [await see(p), await see(q)], w = '[["g","h"],["a>h","b>g"]]';
+    return [merged === 1 && r[0] === w && r[1] === w, JSON.stringify([merged, r])];
+  });
   // ---- with an older version on the other device
   if (oldWeb) {
     await check('O1', 'an older version on the other device: edits go both ways, different fields both stay', async () => {
@@ -346,6 +496,31 @@ const until = async (f, ms = 7000) => { const e = Date.now() + ms; let v; while 
       await p.evaluate(async () => { updateItem('h', { notes: 'new app' }); toggleItem('g', null); await writeQueue; }); await sync(p); await sync(q); const got = await q.evaluate(() => itemById('h').notes + S.completions.length);
       await net(c1, false); await p.evaluate(async () => { updateItem('h', { notes: 'offline edit' }); await writeQueue; }); await sleep(30); await q.evaluate(async () => { updateItem('h', { tier: 5 }); toggleItem('h', null); await writeQueue; }); await sync(q); await net(c1, true); await sync(p); await sync(q);
       const see = t => t.evaluate(() => { const i = itemById('h'); return [i.notes, i.tier, S.completions.length, TOTALS.overall].join('|'); }), a = await see(p), d = await see(q); return [got === 'new app2' && a === 'offline edit|5|3|250' && d === a, JSON.stringify([got, a, d])];
+    });
+    await check('R7', 'laptop offline on 1.6 edits notes, phone renames; laptop updates to 1.7', async () => {
+      const c1 = await device(), p = await open(c1); await p.evaluate(() => seed([mk('h', { text: 'Read' })])); await signIn(p);
+      const s = await new Promise(d => { let root = OLD; const srv = http.createServer((rq, rs) => { let f = decodeURIComponent(new URL(rq.url, 'http://x').pathname); if (f === '/config.js') { rs.writeHead(200, { 'Content-Type': 'text/javascript' }); return rs.end(`window.HABITS_CONFIG={supabaseUrl:'${sb.url}',supabasePublishableKey:'${sb.key}'};`); } if (f.endsWith('/')) f += 'index.html'; f = path.join(root, f); if (!fs.existsSync(f)) { rs.writeHead(404); return rs.end(); } rs.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'x', 'Cache-Control': 'no-store' }); rs.end(fs.readFileSync(f)); }).listen(0, '127.0.0.1', () => d({ url: `http://127.0.0.1:${srv.address().port}/`, up: () => { root = ROOT; }, close: () => srv.close() })); });
+      const c2 = await device(), q = await open(c2, s.url); await signIn(q); await sync(q);
+      await p.evaluate(async () => { updateItem('h', { text: 'Read War and Peace' }); await writeQueue; }); await sync(p); await sleep(30);
+      await q.evaluate(async () => { Sync.epoch++; clearTimeout(Sync.timer); Sync.run = async () => {}; updateItem('h', { notes: 'offline note' }); await writeQueue; await idle(100); });
+      const pend = await q.evaluate(async () => (await disk('syncmeta')).filter(m => m.d)); await q.close(); s.up();
+      const q2 = await open(c2, s.url); await sync(q2); await sync(p); await sync(q2); s.close();
+      const see = t => t.evaluate(() => itemById('h').text + '|' + itemById('h').notes), r = [await see(p), await see(q2)], k = await kept(p) + await kept(q2);
+      return [/Peace/.test(r[0]) || /Peace/.test(k), JSON.stringify({ pend, r, k, ver: await q2.evaluate(() => APP_VERSION) })];
+    });
+    await check('R1r', 'R1 with the real steps: 1.6 stepper lowers 3 to 1, both update, skill picked in the sheet; streak too', async () => {
+      const comps = []; for (let d = 1; d <= 10; d++) for (let k = 0; k < 3; k++) comps.push([`w${d}_${k}`, 'h', d]);
+      const { p, q } = await pair([{ id: 'h', text: 'Water', timesPerDay: 3 }], comps, oldWeb && oldWeb.url);
+      await q.evaluate(async () => { updateItem('h', { timesPerDay: 1 }); await writeQueue; }); await sync(q); await sync(p); const b4 = await cnt(p);
+      const c3 = await device(), r = await open(c3); await signIn(r);
+      await p.evaluate(async () => { go('#/habits'); await idle(150); Sheet.push(itemSheet('h')); await idle(100); const s = document.querySelector('#f-skill'); s.value = 'sk_vitality'; s.dispatchEvent(new Event('change')); await writeQueue; });
+      await sync(p); await sync(r); await sync(p); const a = [await cnt(p), await cnt(r)]; return [a[0] === b4, JSON.stringify({ b4, a, sched: await p.evaluate(() => itemById('h').sched) })];
+    });
+    await check('P2', '1.7 phone renamed and synced; 1.6 laptop offline then edits notes and syncs', async () => {
+      const { p, c2, q } = await pair([{ id: 'h', text: 'Read', notes: '' }], [], oldWeb.url); await net(c2, false);
+      await p.evaluate(async () => { updateItem('h', { text: 'Read War and Peace' }); await writeQueue; }); await sync(p); await sleep(30);
+      await q.evaluate(async () => { updateItem('h', { notes: 'n' }); await writeQueue; }); await net(c2, true); await sync(q); await sync(p);
+      const r = [await p.evaluate(() => itemById('h').text + '|' + itemById('h').notes), await q.evaluate(() => itemById('h').text)], k = await kept(p); return [/Peace/.test(r.join() + k), JSON.stringify([r, k])];
     });
     await check('O2', 'the same habit checked there and here counts once on both', async () => {
       const { p, c1, q } = await pair([{ id: 'h' }], [], oldWeb.url); await net(c1, false); await p.evaluate(async () => { toggleItem('h', null); await writeQueue; }); await q.evaluate(async () => { toggleItem('h', null); await writeQueue; }); await sync(q); await net(c1, true); await sync(p); await sync(q); await sync(p);

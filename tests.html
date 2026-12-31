@@ -1538,8 +1538,10 @@ test('the same box on two devices makes one record; several a day keep their own
 test('doubleCompletions keeps the earliest, up to the day\u2019s target, and never touches a history from habit days', () => {
   const c = (id, item, at, x) => comp(item, TK17, Object.assign({ id, at: `2026-12-30T${at}:00.000Z` }, x));
   const st = mkState([habit('h', ALL), task('t')], [c('b', 'h', '15:00'), c('a', 'h', '14:00'), c('t1', 't', '10:00', { kind: 'task' }), c('t2', 't', '11:00', { kind: 'task' }), c('old', 't', '09:00', { kind: 'habit' })]);
-  assert.deepEqual(G.doubleCompletions(st, new Set(['h|' + TK17, 't|' + TK17])).map(x => x.id).sort(), ['b', 't2']);
-  assert.deepEqual(G.doubleCompletions(st, new Set()), [], 'only what just arrived is looked at');
+  assert.deepEqual(G.doubleCompletions(st, new Set(['b', 't2']), TK17).map(x => x.id).sort(), ['b', 't2']);
+  assert.deepEqual(G.doubleCompletions(st, new Set(), TK17), [], 'only what just arrived is looked at');
+  assert.deepEqual(G.doubleCompletions(st, new Set(['a', 'b', 't1', 't2', 'old']), TK17), [], 'a whole history that arrives together is left alone');
+  assert.deepEqual(G.doubleCompletions(st, new Set(['b']), '2027-02-01'), [], 'weeks later nothing is taken away');
 });
 test('unticking a task that was a habit takes off one check-off and reopens it', () => {
   const hist = [1, 2, 3].map(i => comp('t', G.addDays(TK17, -i), { id: 'o' + i, at: `${G.addDays(TK17, -i)}T12:00:00.000Z` })), t = task('t');
@@ -1553,6 +1555,18 @@ test('None picked by you stays None; stray check-ins follow the item\u2019s skil
   const p = G.planComplete(st, 'j', new Date(2026, 11, 30, 12)); assert.equal(p.completions[0].skillId, null); assert.equal(p.inferred.length, 0);
   const k = habit('k', ALL, { skillId: 'sk_clarity', skillSource: 'user' });
   assert.deepEqual(G.strayCompletions({ items: [k], skills: G.seedSkills(), completions: [comp('k', TK17, { skillId: 'sk_learning' })] }).map(x => x.skillId), ['sk_clarity']);
+});
+
+test('merged duplicates: the streak stays, and a late check-off of the copy joins the kept habit', () => {
+  const a = habit('a', [1, 2, 3, 4, 5], { text: 'Pray', createdAt: '2026-01-01' }), b = habit('b', [0], { text: 'Pray', createdAt: '2026-02-01' });
+  const cs = weekdaysBack(10).map(c => Object.assign({}, c, { itemId: 'a' })), p = G.planMergeHabits(mkState([a, b], cs), ['a', 'b'], TK17);
+  assert.equal(G.habitStreak(G.normalizeItem(p.keep, TK17), G.indexCompletions(cs), TK17).current, 10); assert.deepEqual(p.keep.merged, { ids: ['b'], on: TK17 });
+  const l = G.lateMerges(mkState([p.keep, b], [comp('b', TK17, { id: 'late' })])); assert.equal(l.completions[0].itemId, 'a'); assert.deepEqual(l.items.map(i => i.id), ['b']);
+});
+test('a review written on both sides of a first sign-in keeps every answer', () => {
+  const R = x => G.normalizeReview({ kind: 'annual', year: 2026, answers: x[0], updatedAt: x[1] });
+  const j = G.joinReview(R([{ notWell: 'sleep', wentWell: 'old' }, '2026-12-01']), R([{ wentWell: 'ran' }, '2026-12-02']), new Map());
+  assert.equal(j.rec.answers.notWell, 'sleep'); assert.equal(j.rec.answers.wentWell, 'ran'); assert.deepEqual(j.lost, [{ field: 'answers.wentWell', value: 'old' }]);
 });
 
 group('1.7 field by field');

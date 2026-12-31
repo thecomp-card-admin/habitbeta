@@ -10,7 +10,7 @@ const crypto = require('crypto');
 const { Client, Pool } = require((process.env.KIT ? process.env.KIT + '/node_modules/' : '') + 'pg');
 
 const KEY = 'sb_publishable_TESTONLY';
-const DB = 'habits_test';
+const DB = process.env.DB_NAME || 'habits_test';
 
 async function setupDb(admin) {
   const a = new Client(admin); await a.connect();
@@ -154,7 +154,7 @@ async function start(opts) {
           r.used = Date.now(); r.child = issue(r.uid, r.email);
           return send(res, 200, r.child);
         }
-        if (u.pathname === '/auth/v1/logout') { if (access[bearer]) delete access[bearer]; return send(res, 204); }
+        if (u.pathname === '/auth/v1/logout') { /* a signed token stays good until it expires, as with Supabase; only refreshing ends */ return send(res, 204); }
         if (u.pathname.startsWith('/rest/v1/')) {
           const a = access[bearer];
           if (!a) return send(res, 401, { code: 'PGRST301', message: 'JWT invalid' });

@@ -648,22 +648,44 @@ var Game = (function () {
     }
     return out;
   }
+  // Merged duplicates (item.merged = { ids, on }): check-offs and copies that show up later under an id that was merged
+  // away. → { completions: [{ completion, itemId }], items: [copies to take out] }
+  function lateMerges(state) {
+    const into = new Map(), byIds = byId(state.items);
+    for (const it of state.items) if (it.merged) for (const id of it.merged.ids) { const o = byIds.get(id); if (id !== it.id && !(o && o.merged && o.merged.ids.includes(it.id) && o.id < it.id)) into.set(id, it.id); }
+    if (!into.size) return { completions: [], items: [] };
+    return { completions: state.completions.filter(c => into.has(c.itemId)).map(c => ({ completion: c, itemId: into.get(c.itemId) })), items: state.items.filter(i => into.has(i.id) && !i.parentId) };
+  }
+  function normalizeMerged(m) {
+    if (!m || typeof m !== 'object' || !Array.isArray(m.ids) || !isDayKey(m.on)) return null;
+    const ids = [...new Set(m.ids.map(String).filter(Boolean))];
+    return ids.length ? { ids, on: m.on } : null;
+  }
   // One thing checked off on two devices before they synced: more check-ins than the day asks for. Keeps the earliest.
-  // keys: 'itemId|dayKey' to look at (what just arrived). → completions to take out
-  function doubleCompletions(state, keys) {
+  // fresh: the ids that just arrived. Only a day where one of those meets a check-off that was already here counts as
+  // doubled, only in the last two weeks, and never when a whole history arrives (a restore, a long time away): a target
+  // that was higher back then must not cost real check-offs. → completions to take out
+  // A target lowered today doesn't take away what was done under the higher one.
+  const mostThatDay = (habit, key) => Math.max(scheduleOn(habit, key).times, ...(habit.sched || []).filter(e => e.until === addDays(key, -1)).map(e => e.times));
+  function doubleCompletions(state, fresh, todayKey) {
+    if (!fresh.size || fresh.size > 60) return [];
+    const from = addDays(todayKey, -14), keys = new Set();
+    for (const c of state.completions) if (fresh.has(c.id) && c.dayKey >= from) keys.add(c.itemId + '|' + c.dayKey);
+    if (!keys.size) return [];
     const itemsById = byId(state.items), groups = new Map(), out = [];
     for (const c of state.completions) {
       const it = itemsById.get(c.itemId);
       if (!it || !keys.has(c.itemId + '|' + c.dayKey)) continue;
       const root = rootOf(it, itemsById);
+      if (root.merged && c.dayKey <= root.merged.on) continue; // two habits became one: both their check-offs stay
       // A task's sub-tasks may carry their history from when it was a habit: their fixed ids already prevent doubles.
       if (root.type !== 'habit' && (it.parentId || c.kind !== 'task')) continue;
       const k = root.type === 'habit' ? c.itemId + '|' + c.dayKey : c.itemId;
-      if (!groups.has(k)) groups.set(k, { max: root.type === 'habit' && !it.parentId ? scheduleOn(root, c.dayKey).times : 1, list: [] });
+      if (!groups.has(k)) groups.set(k, { max: root.type === 'habit' && !it.parentId ? mostThatDay(root, c.dayKey) : 1, list: [] });
       groups.get(k).list.push(c);
     }
     for (const g of groups.values()) {
-      if (g.list.length <= g.max) continue;
+      if (g.list.length <= g.max || g.list.every(c => fresh.has(c.id))) continue;
       const at = c => String(c.at || '');
       g.list.sort((a, b) => (at(a) < at(b) ? -1 : at(a) > at(b) ? 1 : a.id < b.id ? -1 : 1));
       out.push(...g.list.slice(g.max));
@@ -713,7 +735,7 @@ var Game = (function () {
   }
   // Merge duplicate habits into the first: schedule = union of days, all history and sub-tasks move over,
   // so the streak counts every copy's check-ins. Pure → updated copies to persist, or null.
-  function planMergeHabits(state, ids) {
+  function planMergeHabits(state, ids, todayKey) {
     const itemsById = byId(state.items);
     const group = [...new Set(ids)].map(id => itemsById.get(id)).filter(it => it && it.type === 'habit' && !it.parentId);
     if (group.length < 2) return null;
@@ -729,8 +751,13 @@ var Game = (function () {
     const keep = Object.assign({}, first, {
       repeat: { kind: days.length === 7 || !days.length ? 'daily' : weekly ? 'weekly' : 'custom', days: days.length ? days : ALL_DAYS.slice() },
       timesPerDay: hasKids ? 1 : Math.max(...group.map(targetOf)),
-      skillId: src.skillId || null, skillSource: src.skillSource || null, aiCheckedAt: src.aiCheckedAt || null, notes, sched: null
+      skillId: src.skillId || null, skillSource: src.skillSource || null, aiCheckedAt: src.aiCheckedAt || null, notes
     });
+    // Up to yesterday the kept habit is judged by the days it had itself; the other copies' check-offs add to it.
+    if (todayKey) {
+      keep.sched = withScheduleHistory(first, keep, todayKey).sched || null;
+      keep.merged = { ids: [...new Set(group.flatMap(it => (it.merged ? it.merged.ids : [])).concat([...removeIds]))], on: todayKey };
+    }
     const completions = state.completions
       .filter(c => removeIds.has(c.itemId) || (c.itemId === keep.id && (c.skillId || null) !== keep.skillId))
       .map(c => Object.assign({}, c, { itemId: keep.id, skillId: keep.skillId }));
@@ -1430,6 +1457,7 @@ var Game = (function () {
       repeat: type === 'habit' ? normalizeRepeat(raw.repeat || { kind: 'daily' }, todayKey) : null,
       timesPerDay: type === 'habit' ? Math.min(99, targetOf(raw)) : 1,
       sched: type === 'habit' && !raw.parentId ? normalizeSched(raw.sched) : null,
+      merged: type === 'habit' && !raw.parentId ? normalizeMerged(raw.merged) : null,
       reopenedAt: type === 'task' && typeof raw.reopenedAt === 'string' && raw.reopenedAt ? raw.reopenedAt : null,
       remindAt: type === 'habit' && !raw.parentId && isTimeOfDay(raw.remindAt) ? raw.remindAt : null,
       sortOrder: Number(raw.sortOrder) || 0,
@@ -1841,10 +1869,10 @@ var Game = (function () {
       if (here) {
         back = true;
         f[k] = untouched ? null : [ls[0], ls[1], waiting ? rs[0] : (le ? le[2] : 0), waiting ? 1 : 0, waiting ? R[k] : undefined];
-        if (told && waiting && !untouched && (sent ? re && re[0] > le[2] : !same(R[k], le[4]))) lost.push({ field: k, value: R[k], side: 'other' });
+        if (told && !untouched && (waiting ? (sent ? re && re[0] > le[2] : !same(R[k], le[4])) : !le && m.d && !(m.g && m.s === m.u))) lost.push({ field: k, value: R[k], side: 'other' });
       } else {
         if (re) f[k] = re.slice(0, 3);
-        if (told && waiting && ls[0] > (re ? re[2] : 0)) lost.push({ field: k, value: L[k], side: 'here' });
+        if (told && le && ls[0] > (re ? re[2] : 0)) lost.push({ field: k, value: L[k], side: 'here' });
       }
     }
     const said = lost.filter(x => fieldLabel(store, x.field));
@@ -1914,6 +1942,24 @@ var Game = (function () {
   // First sign-in on a device: empty account → upload this device; empty device → download the account;
   // both have data → ask.
   function firstSyncPlan(cloudHasData, localHasData) { return cloudHasData ? (localHasData ? 'choose' : 'download') : 'upload'; }
+  // The same review written on both sides of a first sign-in: every answer that only one side has stays; where both
+  // wrote, the newer review's answer stays and the other is handed back. rename: core value ids that became one.
+  function joinReview(cloud, local, rename) {
+    const move = r => (r.answers.values ? Object.assign({}, r, { answers: Object.assign({}, r.answers, { values: Object.fromEntries(Object.entries(r.answers.values).map(([k, v]) => [rename.get(k) || k, v])) }) }) : r);
+    local = move(local);
+    if (!cloud) return { rec: local, lost: [] };
+    const A = toFields('reviews', cloud), B = toFields('reviews', local), mineNewer = String(local.updatedAt || '') > String(cloud.updatedAt || ''), out = Object.assign({}, A), lost = [];
+    for (const k of Object.keys(B)) {
+      if (same(A[k], B[k])) continue;
+      if (k === 'updatedAt') { if (mineNewer) out[k] = B[k]; continue; }
+      const empty = v => v === undefined || v === null || v === '';
+      if (empty(B[k])) continue;
+      if (empty(A[k])) { out[k] = B[k]; continue; }
+      if (mineNewer) out[k] = B[k];
+      if (fieldLabel('reviews', k)) lost.push({ field: k, value: mineNewer ? A[k] : B[k] });
+    }
+    return { rec: normalizeReview(fromFields('reviews', cloud.id, out)), lost };
+  }
   // "Merge" on first sign-in: the account's copy wins for anything both have; this device's other records are added.
   // Starter achievements the account already has (same seedKey, different id) are dropped instead of doubled.
   // A review written more recently on this device than the account's copy (by updatedAt) is kept and uploaded.
@@ -2231,7 +2277,7 @@ var Game = (function () {
     // skills
     inferSkill, resolveSkill, matchByName, normWords, keywordForms,
     // completions
-    normalizeSched, scheduleOn, wasScheduledOn, withScheduleHistory, doneCompletions, strayCompletions, doubleCompletions, restoreLosses, starterEdits,
+    normalizeSched, scheduleOn, wasScheduledOn, withScheduleHistory, doneCompletions, strayCompletions, doubleCompletions, lateMerges, joinReview, restoreLosses, starterEdits,
     toFields, fromFields, changedFields, withFields, fieldLabel, filledIn, stampEdit, rowFor, uploaded, mergeRow, metaView,
     indexCompletions, completionsFor, countOn, byId, rootOf, targetOf, kindOf, doneState, isDone, streak, habitStreak, FREEZE_EVERY, FREEZE_MAX,
     planComplete, planUncomplete, completionsToReassign,
